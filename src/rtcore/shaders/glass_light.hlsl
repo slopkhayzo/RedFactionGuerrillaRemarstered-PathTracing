@@ -158,10 +158,10 @@ void main(uint3 id : SV_DispatchThreadID) {
             // the reflection's footprint: a pixel's, from the camera to the glass and on (a mirror keeps the cone)
             const float pixelAngle = 2.0 / (proj.y * float(size.y));
             const bool hit0 = g.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-            // OpenRFG64 Reflections.BlurDistance (glass.z): the further what it reflects, the wider a cone it is averaged
-            // over (up to kGlassBlur radians), so far roads and terrain, coarse or missing in the rays' scene, soften
-            // instead of showing their steps. Four more rays on a ring, turned by a hash of the pixel (not of the frame:
-            // there is no history here to settle a pattern that changed every frame).
+            // OpenRFG64 Reflections.BlurDistance (glass.z): the further what it reflects, the wider the footprint its
+            // texture is read over (up to kGlassBlur radians more), so far roads and terrain soften. Only the texture:
+            // more rays here (four on a cone, inlined) made the driver take ~19 s to compile this pass at the core's
+            // start, past the plugin's 3 s wait for the scene ring, which then sent no scene all session (<10 fps).
             const float blur = glass.z > 0.0 ? saturate((hit0 ? g.CommittedRayT() : 2000.0) / glass.z) : 0.0;
             const float cone = kGlassBlur * blur;
             if (!hit0)
@@ -170,32 +170,6 @@ void main(uint3 id : SV_DispatchThreadID) {
                 lr = mirror_radiance(o, rd, g.CommittedRayT(), g.CommittedInstanceID(), g.CommittedGeometryIndex(),
                                      g.CommittedPrimitiveIndex(), g.CommittedTriangleBarycentrics(), g.CommittedObjectToWorld3x4(),
                                      float2(pixelAngle * t, pixelAngle + cone));
-            if (cone > pixelAngle * 2.0) {
-                const float3 ta = normalize(abs(rd.y) < 0.99 ? cross(rd, float3(0, 1, 0)) : cross(rd, float3(1, 0, 0)));
-                const float3 tb = cross(rd, ta);
-                const float turn = float(hash((id.x * 73856093u) ^ (id.y * 19349663u)) & 0xFFFFu) / 65536.0 * 1.5707963;
-                float3 more = 0.0;
-                [unroll] for (uint k = 0; k < 4; ++k) {
-                    const float a = turn + 1.5707963 * float(k);
-                    const float s = cone * ((k & 1u) != 0u ? 0.5 : 1.0);  // two near the middle, two at the edge
-                    const float3 d2 = normalize(rd + (ta * cos(a) + tb * sin(a)) * s);
-                    if (dot(d2, n) <= 0.0) {
-                        more += lr;
-                        continue;
-                    }
-                    RayDesc r2 = r;
-                    r2.Direction = d2;
-                    RayQuery<RAY_FLAG_NONE> g2;
-                    g2.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, r2);
-                    RT_PROCEED(g2);
-                    more += g2.CommittedStatus() != COMMITTED_TRIANGLE_HIT
-                                ? sky_radiance(d2)
-                                : mirror_radiance(o, d2, g2.CommittedRayT(), g2.CommittedInstanceID(), g2.CommittedGeometryIndex(),
-                                                  g2.CommittedPrimitiveIndex(), g2.CommittedTriangleBarycentrics(),
-                                                  g2.CommittedObjectToWorld3x4(), float2(pixelAngle * t, pixelAngle + cone));
-                }
-                lr = (lr + more) / 5.0;
-            }
             const float f0 = saturate(glass.x);
             const float fresnel = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(-dir, n)), 5.0);
             // as the game's colours: the radiance times pi (its lit colour, the drawn sky's), the fog's share left (the
