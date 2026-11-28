@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 34;
+constexpr uint32_t kVersion = 35;
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -133,7 +133,10 @@ struct Block {
     // GI.ScreenLight: the light of the particles that give it (the screens' particles: frame_scene.h ScreenQuad) in the GI, times
     // what the game draws them with (1 as drawn, 0 none: they light nothing)
     float gi_screen_light;
-    float pad_screen_light;  // (8 bytes: the fields after keep their places' alignment)
+    // OpenRFG64: 1 while the game is paused (game_is_paused: its menu, a quick pause), written by the plugin before each
+    // frame's fence A: the core then runs none of its passes for the frame and leaves its outputs as they were (the
+    // camera and the world stand still). Was the padding that kept the fields after in place.
+    volatile int32_t game_paused;
     // Reflections (Reflections.*): on, the rays' length (m), the lobe's exponent, the most frames averaged, the filter.
     int32_t refl_enabled;
     float refl_length;

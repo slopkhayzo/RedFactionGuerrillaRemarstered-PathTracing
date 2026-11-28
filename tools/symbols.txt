@@ -25,6 +25,9 @@ fn game_clock_freeze_ingame_time
 var Keen_input_system
 var Main_menu_auto_catch_done
 var Num_saved_games
+# OpenRFG64: the game's pause count (game_is_paused: > 0), so the core skips its passes while paused. Added by hand: 0 in the
+# two retail builds, found by name in OpenRFG64's PDB.
+var Game_paused_count
 var Update_list_uisave
 var Directory_cache_loaded
 var Main_menu_loading_options

@@ -1013,6 +1013,8 @@ int run(const RunParams& p) {
     float lastStateView[16] = {}, lastStateProj[16] = {}, lastProj[16] = {};
     ULONGLONG lastLog = GetTickCount64();
     uint64_t torn = 0, skippedNoSet = 0;
+    bool pausedNow = false;      // OpenRFG64: the game paused (Block::game_paused): frames answered without passes
+    uint64_t pausedFrames = 0;
     bool lost = false;
     while (!b->stop && peer_alive(p)) {
         if (b->test_remove_device == 1 && dev5) {
@@ -1475,6 +1477,26 @@ int run(const RunParams& p) {
             if (snapshots) n = next;  // its scene is skipped
             ++skippedNoSet;
             next = 0;
+        }
+        // OpenRFG64: the game paused (its menu, a quick pause; Block::game_paused): no passes this frame. Its outputs stay
+        // as the last frame left them (the world and the camera stand still), their histories and the frame count too, so
+        // the lighting goes on unchanged when the game does. The frame is still answered, after its fence A, so the
+        // plugin's seam applies those outputs at once instead of waiting Host.WaitMs for it.
+        if (next && b->game_paused && historyValid && set.generation != 0) {
+            if (!pausedNow) logf("paused: the game is paused; no passes until it goes on (frame %lld)", static_cast<long long>(next));
+            pausedNow = true;
+            ++pausedFrames;
+            queue->Wait(fenceA, UINT64(next));
+            queue->Signal(fenceB, UINT64(next));
+            n = sig = next;
+            rfgrt_ipc::store64(&b->host_submitted, sig);
+            did = true;
+            next = 0;
+        } else if (next && pausedNow) {
+            logf("paused: the game goes on after %llu frames without passes (frame %lld)", static_cast<unsigned long long>(pausedFrames),
+                 static_cast<long long>(next));
+            pausedNow = false;
+            pausedFrames = 0;
         }
         // The ring slot must be free: its last frame done.
         if (next && slotFrame[k] && done < UINT64(slotFrame[k])) {

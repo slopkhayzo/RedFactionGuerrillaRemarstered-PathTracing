@@ -89,6 +89,7 @@ inline uint32_t LocalizationHash_insert = 0x004CDDF0;  // Steam 0x004CDE10; data
 inline uint32_t Keen_input_system = 0x018E76C0;  // Steam 0x018E86C0; keen::InputSystem*
 inline uint32_t Main_menu_auto_catch_done = 0x02802571;  // Steam 0x02803571; bool
 inline uint32_t Num_saved_games = 0x0280711C;  // Steam 0x0280811C; int
+inline uint32_t Game_paused_count = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): volatile int
 inline uint32_t Update_list_uisave = 0x0280710B;  // Steam 0x02808128; bool
 inline uint32_t Directory_cache_loaded = 0x021328DF;  // Steam 0x021338DF; bool
 inline uint32_t Main_menu_loading_options = 0x02802578;  // Steam 0x02803578; bool
@@ -350,6 +351,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Keen_input_system, {0x018E76C0, 0x018E86C0}},
     {&rva::Main_menu_auto_catch_done, {0x02802571, 0x02803571}},
     {&rva::Num_saved_games, {0x0280711C, 0x0280811C}},
+    {&rva::Game_paused_count, {0x0, 0x0}},
     {&rva::Update_list_uisave, {0x0280710B, 0x02808128}},
     {&rva::Directory_cache_loaded, {0x021328DF, 0x021338DF}},
     {&rva::Main_menu_loading_options, {0x02802578, 0x02803578}},

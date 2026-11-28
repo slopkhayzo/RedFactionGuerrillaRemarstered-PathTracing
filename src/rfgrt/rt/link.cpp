@@ -170,7 +170,7 @@ bool Link::create_region() {
     block_->gi_sun_bounce_albedo = opt_.gi_sun_bounce_albedo;
     block_->gi_shade_bounce_albedo = opt_.gi_shade_bounce_albedo;
     block_->gi_screen_light = opt_.gi_screen_light;
-    block_->pad_screen_light = 0.0f;
+    block_->game_paused = 0;
     block_->gi_sky = opt_.gi_sky;
     block_->gi_cache = opt_.gi_cache ? 1 : 0;
     block_->gi_denoiser = opt_.gi_denoiser;

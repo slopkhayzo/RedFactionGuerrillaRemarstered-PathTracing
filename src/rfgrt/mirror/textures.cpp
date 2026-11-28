@@ -14,6 +14,7 @@
 #include "core/log.h"
 #include "core/session.h"
 #include "game/rfg.h"
+#include "mirror/screen_quads.h"
 #include "rt/link.h"
 
 namespace textures {
@@ -464,8 +465,11 @@ bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out) {
     uint32_t frames = 0;
     bitmap_info(diffuse, name, kNameCap, &frames);
     // OpenRFG64: a screen (by its picture's name, or a picture of more than one frame: the animated ones, which no
-    // name list caught) gives off light, half a light-source material's (GI.Emissive)
-    if (name[0] && (is_screen(name) || frames > 1) && !(out->flags & rfgrt_scene::kMaterialEmitter) &&
+    // name list caught) gives off light, half a light-source material's (GI.Emissive). Not while the screens' particles
+    // light the rays (GI.ScreenLight: screen_quads): their light follows what the screen shows, where this one is the
+    // texture's, steady and 10 to 60 times what the game draws the screen with (probes of metal_wksgj001/wkjhy001: 0.04 to
+    // 0.22 drawn, 1.2 to 3.0 traced), so it drowned their changing picture out.
+    if (name[0] && (is_screen(name) || frames > 1) && !screen_quads::enabled() && !(out->flags & rfgrt_scene::kMaterialEmitter) &&
         g_emissive.load() > 0.0f && g_self_lit.load() > 0.0f) {
         out->flags |= rfgrt_scene::kMaterialEmitter;
         out->self_illumination = g_emissive.load() * 0.5f;
