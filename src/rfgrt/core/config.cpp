@@ -117,6 +117,7 @@ Config load_config(const std::wstring& ini) {
     c.gi_rim_light = get_double(ini, L"GI", L"RimLight", 0.0);
     c.gi_emissive = get_double(ini, L"GI", L"Emissive", 6.0);
     c.gi_glow = get_double(ini, L"GI", L"Glow", 0.0);
+    c.gi_effect_glow = get_double(ini, L"GI", L"EffectGlow", 3.0);
     c.gi_clamp = get_double(ini, L"GI", L"Clamp", 16.0);
     c.gi_emitters = get_int(ini, L"GI", L"Emitters", 1) != 0;
     c.gi_emitter_light = get_double(ini, L"GI", L"EmitterLight", 1.0);
@@ -160,6 +161,7 @@ Config load_config(const std::wstring& ini) {
     if (c.refl_glass_opacity > 1.0) c.refl_glass_opacity = 1.0;
     c.refl_history = get_int(ini, L"Reflections", L"History", 6);
     c.refl_filter_radius = get_int(ini, L"Reflections", L"FilterRadius", 1);
+    c.refl_blur_distance = get_double(ini, L"Reflections", L"BlurDistance", 30.0);
     c.lights_enabled = get_int(ini, L"Lights", L"Enabled", 0) != 0;
     c.lights_max = get_int(ini, L"Lights", L"Max", 16);
     c.lights_fixture = get_double(ini, L"Lights", L"Fixture", 0.3);

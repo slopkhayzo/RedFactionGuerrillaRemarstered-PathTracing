@@ -75,6 +75,7 @@ struct Options {
     float refl_gloss = 32.0f;
     int refl_history = 6;
     int refl_filter_radius = 1;
+    float refl_blur_distance = 30.0f;
     bool in_process = false; // 64-bit builds: the core on a thread of this process
 };
 

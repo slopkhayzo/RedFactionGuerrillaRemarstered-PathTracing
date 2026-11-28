@@ -191,6 +191,7 @@ bool Link::create_region() {
     block_->refl_gloss = opt_.refl_gloss;
     block_->refl_history = opt_.refl_history;
     block_->refl_filter_radius = opt_.refl_filter_radius;
+    block_->refl_blur_distance = opt_.refl_blur_distance;
     block_->refl_glass = opt_.refl_glass && opt_.gi_glass ? 1 : 0;
     block_->refl_glass_f0 = opt_.refl_glass_f0;
     block_->frosted_glass = opt_.frosted_glass ? 1 : 0;

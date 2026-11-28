@@ -22,7 +22,7 @@ void set_enabled(bool on);
 bool enabled();
 // OpenRFG64: the light the emitters' materials give the rays (GI.Emissive: rfg-lightsource; GI.Glow: the rfg-vfx-glow
 // halos), in the game's units; 0 leaves them plain materials. Before the first material is read.
-void set_emission(double emissive, double glow, double self_lit);
+void set_emission(double emissive, double glow, double self_lit, double effect_glow);
 // OpenRFG64: the screens' texture names (GI.Screens: pieces of names, comma-separated, any case); before the first scene
 void set_screens(const std::string& names);
 // The core's id for a game texture handle (rl_texture_desc's): the texture is copied and sent at a later seam. kNone

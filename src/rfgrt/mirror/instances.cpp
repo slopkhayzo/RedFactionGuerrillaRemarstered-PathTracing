@@ -263,7 +263,9 @@ bool mesh_emission(const uint8_t* map, float out[3], uint32_t* texture = nullptr
             float best = 0.0f;
             for (uint32_t i = 0; i < num; ++i) {
                 rfgrt_scene::MaterialEntry e;
-                if (!textures::material_entry(materials[i], &e) || !(e.flags & rfgrt_scene::kMaterialEmitter)) continue;
+                if (!textures::material_entry(materials[i], &e) || !(e.flags & rfgrt_scene::kMaterialEmitter) ||
+                    (e.flags & rfgrt_scene::kMaterialArea))
+                    continue;
                 const float c[3] = {e.color[0] * e.self_illumination, e.color[1] * e.self_illumination,
                                     e.color[2] * e.self_illumination};
                 const float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
@@ -333,7 +335,8 @@ uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* t
     e.mask = transparent_entries(materials, num, &translucent, shaders);
     // A map whose every entry (three or more) is transparent is an object made to fade in and out (the vehicles' are
     // all so, whatever their number), not glass all over: its glass is the entries drawing the plain glass's shaders
-    // (the windows), the rest solid.
+    // (the windows), the rest solid. OpenRFG64: and the effects' (rfg-vfx-*: glow halos, force fields, scrolling energy),
+    // which are never solid: made so, a force field blocked the sun and its light (GI.EffectGlow) lit nothing beyond it.
     const uint32_t entries = num < 32 ? num : 32;
     if (vehicle || (entries >= 3 && e.mask == (entries == 32 ? 0xFFFFFFFFu : (1u << entries) - 1u))) {
         uint32_t panes = 0;
@@ -342,6 +345,8 @@ uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* t
             if (shaders[i] == kShaderUnread) continue;
             ++g_fader_shaders[shaders[i]];
             if (shaders[i] == g_shader_handles[0] || shaders[i] == g_shader_handles[1]) panes |= 1u << i;
+            for (size_t k = 0; k < kShaderNameCount; ++k)
+                if (shaders[i] == g_shader_handles[k] && strncmp(kShaderNames[k], "rfg-vfx-", 8) == 0) panes |= 1u << i;
         }
         e.mask = panes;
         translucent = 0;

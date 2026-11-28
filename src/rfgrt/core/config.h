@@ -114,6 +114,7 @@ struct Config {
     // OpenRFG64 GI.Screens: texture names (pieces of them, comma-separated, any case) of screens that give off light
     std::string gi_screens = "screen,monitor,display,metal_wksgj001,metal_wkjhy001";
     double gi_self_lit = 0.5;     // OpenRFG64 GI.SelfLit: materials at least this self-illuminated are emitters too (0: none)
+    double gi_effect_glow = 3.0;  // OpenRFG64: the same for glowing effect surfaces (rfg-vfx-shield, -mask-scroll-a/b, -anim-fade)
     double gi_glow = 0.0;         // the same for the glow halos the rays cross (rfg-vfx-glow, -glow2, -light-cone)
     double gi_rim_light = 0.0;    // the characters' cloth's rim light (a glow along their edges turned from the sun,
                                   // patch/rim_light.h) where the path tracer lights them: 0 none, 1 the game's
@@ -167,6 +168,7 @@ struct Config {
     double refl_glass_opacity = 0.8;  // its own lit colour's opacity, times the game's (1: the game's; less: clearer glass)
     int refl_history = 6;          // the most frames averaged
     int refl_filter_radius = 1;    // the spatial filter's radius in pixels
+    double refl_blur_distance = 30.0;  // OpenRFG64: how far (m) a reflected thing is when it is blurred the most (0: none)
 
     // [Lights] shadows for the dynamic lights (render/lights.h), with the core (Host.Mode=3)
     bool lights_enabled = false;   // the visible point and spot lights get ray-traced shadow masks, at t15 for their passes

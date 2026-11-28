@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 35;
+constexpr uint32_t kVersion = 36;
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -171,7 +171,9 @@ struct Block {
     // OpenRFG64 GI.Clamp: the most luminance a single GI or reflection ray brings back (0: no limit); the rare ray that
     // meets a small bright emitter otherwise flickers as a firefly through the denoiser
     float gi_clamp;
-    float gi_clamp_pad;
+    // OpenRFG64 Reflections.BlurDistance: how far (m) what a reflection shows is when it is blurred the most
+    // (refl_filter.hlsl; 0: no blur with distance). Was the padding that kept the fields after in place.
+    float refl_blur_distance;
     // Host.Dred (OpenRFG64-memtest): the core's device keeps Direct3D 12's removed-device data (the command lists'
     // progress, the page fault's address), logged if the device is lost
     int32_t dred;

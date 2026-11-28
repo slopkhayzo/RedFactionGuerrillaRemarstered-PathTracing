@@ -208,6 +208,11 @@ bool constant(const uint8_t* material, const char* name, float* out, int count) 
 // OpenRFG64: the emitters (scene_ring.h kMaterialEmitter). Their shaders' handles from the shader library, once (by
 // name: a name the library does not know gives what a made-up one gives, and matches nothing then).
 std::atomic<float> g_emissive{0.0f}, g_glow{0.0f};
+// OpenRFG64 GI.EffectGlow: the glowing effect surfaces (a force field's hexagons, scrolling energy) light the rays as the
+// glow halos do (what a ray crossing one gathers), at their own strength: unlike a halo they are not turned toward the
+// camera, so they light the ground and walls around them. Not made a point light (render/emitters.h): a wall of light
+// has no middle to put one at (instances.cpp mesh_emission skips kMaterialArea).
+std::atomic<float> g_effect_glow{0.0f};
 // GI.SelfLit: a material at least this self-illuminated (Self_Illumination) is a solid emitter as well, its light
 // GI.Emissive times its self-illumination: the screens, signs and lit panels, which use the game's ordinary shaders
 // (in a level's first minutes only 1 rfg-lightsource material was read). 0: none.
@@ -216,8 +221,17 @@ std::atomic<uint64_t> g_self_lit_materials{0};
 std::atomic<bool> g_self_lit_logged{false};
 constexpr const char* kSolidEmitters[] = {"rfg-lightsource"};
 constexpr const char* kGlowEmitters[] = {"rfg-vfx-glow", "rfg-vfx-glow2", "rfg-vfx-light-cone"};
+constexpr const char* kEffectEmitters[] = {"rfg-vfx-shield", "rfg-vfx-mask-scroll-a", "rfg-vfx-mask-scroll-b", "rfg-vfx-anim-fade"};
 constexpr size_t kSolidCount = sizeof(kSolidEmitters) / sizeof(kSolidEmitters[0]);
-constexpr size_t kEmitterCount = kSolidCount + sizeof(kGlowEmitters) / sizeof(kGlowEmitters[0]);
+constexpr size_t kGlowEnd = kSolidCount + sizeof(kGlowEmitters) / sizeof(kGlowEmitters[0]);
+constexpr size_t kEmitterCount = kGlowEnd + sizeof(kEffectEmitters) / sizeof(kEffectEmitters[0]);
+const char* emitter_name(size_t i) {
+    return i < kSolidCount ? kSolidEmitters[i] : i < kGlowEnd ? kGlowEmitters[i - kSolidCount] : kEffectEmitters[i - kGlowEnd];
+}
+const char* emitter_setting(size_t i) { return i < kSolidCount ? "GI.Emissive" : i < kGlowEnd ? "GI.Glow" : "GI.EffectGlow"; }
+float emitter_strength(size_t i) {
+    return i < kSolidCount ? g_emissive.load() : i < kGlowEnd ? g_glow.load() : g_effect_glow.load();
+}
 uint32_t g_emitter_shaders[kEmitterCount];
 std::once_flag g_emitters_looked;
 std::atomic<uint64_t> g_emitter_materials[kEmitterCount];  // materials read, by emitter shader
@@ -293,7 +307,7 @@ void look_up_emitters() {
         const Lookup lookup = rfg::fn<Lookup>(rfg::rva::ShaderLibrary_lookup);
         const uint32_t none = lookup(lib, "rfgrt-no-such-shader");
         for (size_t i = 0; i < kEmitterCount; ++i) {
-            const uint32_t h = lookup(lib, i < kSolidCount ? kSolidEmitters[i] : kGlowEmitters[i - kSolidCount]);
+            const uint32_t h = lookup(lib, emitter_name(i));
             g_emitter_shaders[i] = h == none ? 0xFFFFFFFEu : h;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -303,7 +317,7 @@ void look_up_emitters() {
 
 // Which emitter shader `shader` is (an index into g_emitter_shaders), -1 none.
 int emitter_of(uint32_t shader) {
-    if (g_emissive.load() <= 0.0f && g_glow.load() <= 0.0f) return -1;
+    if (g_emissive.load() <= 0.0f && g_glow.load() <= 0.0f && g_effect_glow.load() <= 0.0f) return -1;
     std::call_once(g_emitters_looked, look_up_emitters);
     for (size_t i = 0; i < kEmitterCount; ++i)
         if (g_emitter_shaders[i] == shader) return int(i);
@@ -344,18 +358,17 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
                     map = name;
                 }
             }
-            const float strength = size_t(e) < kSolidCount ? g_emissive.load() : g_glow.load();
+            const float strength = emitter_strength(size_t(e));
             if (strength > 0.0f) {
-                out->flags |= rfgrt_scene::kMaterialEmitter;
+                out->flags |= rfgrt_scene::kMaterialEmitter | (size_t(e) >= kGlowEnd ? rfgrt_scene::kMaterialArea : 0u);
                 out->self_illumination = strength;
             }
             g_emitter_materials[e].fetch_add(1);
             const uint32_t bit = 1u << e;
             if (!(g_emitter_logged.fetch_or(bit) & bit))
                 LOG("textures: the first %s material: its map %s, colour (%.2f %.2f %.2f), light %.2f for the rays (%s)",
-                    size_t(e) < kSolidCount ? kSolidEmitters[e] : kGlowEmitters[e - kSolidCount], map ? map : "none found",
-                    out->color[0], out->color[1], out->color[2], strength,
-                    size_t(e) < kSolidCount ? "GI.Emissive" : "GI.Glow");
+                    emitter_name(size_t(e)), map ? map : "none found", out->color[0], out->color[1], out->color[2], strength,
+                    emitter_setting(size_t(e)));
         } else if (g_self_lit.load() > 0.0f && g_emissive.load() > 0.0f && *diffuse != -1 &&
                    out->self_illumination >= g_self_lit.load() && out->self_illumination < 64.0f) {
             out->flags |= rfgrt_scene::kMaterialEmitter;
@@ -393,9 +406,10 @@ void set_screens(const std::string& names) {
     LOG("textures: screens that give off light (GI.Screens): %zu names", g_screen_names.size());
 }
 
-void set_emission(double emissive, double glow, double self_lit) {
+void set_emission(double emissive, double glow, double self_lit, double effect_glow) {
     g_emissive = float(emissive > 0.0 ? (emissive < 256.0 ? emissive : 256.0) : 0.0);
     g_glow = float(glow > 0.0 ? (glow < 256.0 ? glow : 256.0) : 0.0);
+    g_effect_glow = float(effect_glow > 0.0 ? (effect_glow < 256.0 ? effect_glow : 256.0) : 0.0);
     g_self_lit = float(self_lit > 0.0 ? self_lit : 0.0);
 }
 
@@ -589,10 +603,10 @@ void log_stats() {
         left.empty() ? "none" : left.c_str());
     std::string emitters;
     for (size_t i = 0; i < kEmitterCount; ++i)
-        emitters += std::string(i ? ", " : "") + (i < kSolidCount ? kSolidEmitters[i] : kGlowEmitters[i - kSolidCount]) + " " +
-                    std::to_string(g_emitter_materials[i].load());
-    LOG("textures: emitters' materials read (light for the rays: GI.Emissive %.2f, GI.Glow %.2f): %s, self-illuminated "
-        "(GI.SelfLit %.2f) %llu, screens (by name) %llu", g_emissive.load(), g_glow.load(), emitters.c_str(), g_self_lit.load(),
+        emitters += std::string(i ? ", " : "") + emitter_name(i) + " " + std::to_string(g_emitter_materials[i].load());
+    LOG("textures: emitters' materials read (light for the rays: GI.Emissive %.2f, GI.Glow %.2f, GI.EffectGlow %.2f): %s, "
+        "self-illuminated (GI.SelfLit %.2f) %llu, screens (by name) %llu", g_emissive.load(), g_glow.load(), g_effect_glow.load(),
+        emitters.c_str(), g_self_lit.load(),
         (unsigned long long)g_self_lit_materials.load(), (unsigned long long)g_screen_materials.load());
     FILE* t = nullptr;
     if (_wfopen_s(&t, (session::run_dir() + L"\\texture_shaders.txt").c_str(), L"w") == 0 && t) {

@@ -22,6 +22,7 @@
 #include "light_shadow_cs.h"  // g_light_shadow_cs (dxc, cs_6_5)
 #include "reflect_trace_cs.h"  // g_reflect_trace_cs (dxc, cs_6_5)
 #include "refl_temporal_cs.h"  // g_refl_temporal_cs (dxc, cs_6_0)
+#include "refl_filter_cs.h"    // g_refl_filter_cs (dxc, cs_6_0)
 #include "cache_update_cs.h"   // g_cache_update_cs (dxc, cs_6_5)
 #include "cache_resolve_cs.h"  // g_cache_resolve_cs (dxc, cs_6_5)
 #include "sky_update_cs.h"     // g_sky_update_cs (dxc, cs_6_5)
@@ -609,6 +610,7 @@ int run(const RunParams& p) {
     uint8_t* emitterCbCpu = nullptr;
     ID3D12PipelineState* reflTracePso = nullptr;
     ID3D12PipelineState* reflTemporalPso = nullptr;  // OpenRFG64: their own temporal pass (refl_temporal.hlsl)
+    ID3D12PipelineState* reflFilterPso = nullptr;    // OpenRFG64: and filter, blurring with distance (refl_filter.hlsl)
     ID3D12Resource* reflCb = nullptr;  // upload: kRing x 512 bytes of GiConstants (the reflections')
     uint8_t* reflCbCpu = nullptr;
     ID3D12RootSignature* lightRs = nullptr;
@@ -821,14 +823,17 @@ int run(const RunParams& p) {
                 pd.CS = {g_refl_temporal_cs, sizeof(g_refl_temporal_cs)};
                 if (FAILED(hr = dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&reflTemporalPso))))
                     return fail("reflection temporal pipeline", hr);
+                pd.CS = {g_refl_filter_cs, sizeof(g_refl_filter_cs)};
+                if (FAILED(hr = dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&reflFilterPso))))
+                    return fail("reflection filter pipeline", hr);
                 reflCb = make_buffer(dev, D3D12_HEAP_TYPE_UPLOAD, uint64_t(kRing) * 512, D3D12_RESOURCE_FLAG_NONE,
                                      D3D12_RESOURCE_STATE_GENERIC_READ);
                 D3D12_RANGE rnone{0, 0};
                 if (!reflCb || FAILED(reflCb->Map(0, &rnone, reinterpret_cast<void**>(&reflCbCpu))))
                     return fail("reflection constants", E_OUTOFMEMORY);
                 logf("reflections: one ray a pixel and frame out to %.0f m over a lobe of exponent %.0f, averaged over up to %d "
-                     "frames, filter radius %d",
-                     b->refl_length, b->refl_gloss, b->refl_history, b->refl_filter_radius);
+                     "frames, filter radius %d, blurred the most for what is %.0f m away and beyond (0: no blur with distance)",
+                     b->refl_length, b->refl_gloss, b->refl_history, b->refl_filter_radius, b->refl_blur_distance);
             }
             logf("global illumination: %d rays a pixel and frame out to %.0f m, albedo %.2f where they hit, averaged over up to %d "
                  "frames, filter radius %d",
@@ -1405,6 +1410,7 @@ int run(const RunParams& p) {
                         dev->CreateUnorderedAccessView(set.refl_history[w], nullptr, &rUav, at(t + 5));
                         dev->CreateShaderResourceView(set.refl_history[w], &rSrv, at(f + 0));
                         for (UINT s = 1; s < 5; ++s) dev->CreateShaderResourceView(set.depth, &depthSrv, at(f + s));
+                        dev->CreateShaderResourceView(set.refl_traced, &rSrv, at(f + 2));  // refl_filter's t2: hit distances
                         dev->CreateUnorderedAccessView(set.reflection, nullptr, &rUav, at(f + 5));
                     }
                 }
@@ -1966,6 +1972,7 @@ int run(const RunParams& p) {
                         g.fog[2] = h->fog_distance[3];
                         g.fog[3] = fogSet ? b->fog_near : 0.0f;  // Fog.Near: the volumetric fog's (the game's keeps its start)
                         g.glass[0] = b->refl_glass_f0;
+                        g.glass[2] = b->refl_blur_distance > 0.0f ? b->refl_blur_distance : 0.0f;  // glass_light's blur
                         {  // the game's cloud shadows: on the GI's hits', the fog's and the glass's sunlight (the direct
                            // sunlight gets them from the game's ClbTexture, into which the sun shadow is multiplied)
                             const uint32_t tex = h->cloud_texture;
@@ -2355,6 +2362,10 @@ int run(const RunParams& p) {
                         g.sky_probe[3] = std::tan(b->shadow_sun_angle_deg * 3.14159265f / 180.0f);  // the glass's sun
                         memcpy(g.terrain, b->terrain_albedo, sizeof(float) * 3);  // the terrain's albedo (GI.TerrainAlbedo)
                         g.terrain[3] = b->gi_clamp;  // OpenRFG64 GI.Clamp (trace_common.hlsli ray_clamp)
+                        // refl_filter: the hit distance of the full blur (Reflections.BlurDistance), its radius (12 px at
+                        // 1080 lines)
+                        g.glass[2] = b->refl_blur_distance > 0.0f ? b->refl_blur_distance : 0.0f;
+                        g.glass[3] = 12.0f * float(set.height) / 1080.0f;
                         memcpy(reflCbCpu + uint64_t(k) * 512, &g, sizeof(g));
                         const UINT gx = (set.width + 7) / 8, gy = (set.height + 7) / 8;
                         cl->SetComputeRootSignature(giRs);
@@ -2386,7 +2397,7 @@ int run(const RunParams& p) {
                         const D3D12_RESOURCE_BARRIER rToFilter =
                             transition(set.refl_history[histOut], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                         cl->ResourceBarrier(1, &rToFilter);
-                        cl->SetPipelineState(giFilterPso);
+                        cl->SetPipelineState(reflFilterPso);
                         cl->SetComputeRootDescriptorTable(0, table(kTableReflFilter + 6 * UINT(histOut)));
                         cl->Dispatch(gx, gy, 1);
                         const D3D12_RESOURCE_BARRIER rBack[3] = {
@@ -2797,6 +2808,7 @@ int run(const RunParams& p) {
     release(rrGuidesRs);
     release(giTemporalPso);
     release(reflTemporalPso);
+    release(reflFilterPso);
     release(giFilterPso);
     release(giAtrousPso);
     release(giRs);

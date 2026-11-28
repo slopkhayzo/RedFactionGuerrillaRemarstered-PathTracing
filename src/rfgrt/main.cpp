@@ -161,6 +161,7 @@ void init() {
     link.refl_gloss = float(cfg.refl_gloss > 1.0 ? cfg.refl_gloss : 1.0);
     link.refl_history = cfg.refl_history > 1 ? cfg.refl_history : 1;
     link.refl_filter_radius = cfg.refl_filter_radius >= 0 ? cfg.refl_filter_radius : 0;
+    link.refl_blur_distance = cfg.refl_blur_distance > 0.0 ? float(cfg.refl_blur_distance) : 0.0f;
     link.refl_glass = cfg.refl_glass && cfg.gi_glass;
     link.refl_glass_f0 = float(cfg.refl_glass_f0 < 0.0 ? 0.0 : cfg.refl_glass_f0 > 1.0 ? 1.0 : cfg.refl_glass_f0);
     link.frosted_glass = cfg.gi_frosted_glass;
@@ -181,7 +182,7 @@ void init() {
     rtlink::core_link().configure(link);
     // the materials' diffuse maps for the rays' hits: only where rays look at surfaces (GI, reflections), with the mirror
     textures::set_enabled(cfg.gi_textures && link.snapshots && (link.gi_rays > 0 || link.refl_enabled));
-    textures::set_emission(cfg.gi_emissive, cfg.gi_glow, cfg.gi_self_lit);
+    textures::set_emission(cfg.gi_emissive, cfg.gi_glow, cfg.gi_self_lit, cfg.gi_effect_glow);
     textures::set_screens(cfg.gi_screens);  // OpenRFG64: GI.Screens  // OpenRFG64: lamps, screens and glow halos light the rays' hits
     LOG("textures: the materials' diffuse maps %s", textures::enabled() ? "go to the core for the rays' hits (GI.Textures)"
                                                                         : "stay the game's (every hit a plain grey)");

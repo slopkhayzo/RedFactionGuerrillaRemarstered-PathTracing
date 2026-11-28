@@ -98,6 +98,9 @@ struct MaterialEntry {
 // shaders: the halos drawn over them): its texture times its colour times self_illumination, for the rays. Solid, it is
 // what a ray hitting it brings back; transparent (the halos), what a ray crossing it gathers (trace_common.hlsli panes).
 constexpr uint32_t kMaterialEmitter = 1u;
+// OpenRFG64: the plugin's alone (pack_material leaves it out): an emitter that is a surface of light (GI.EffectGlow: a
+// force field), never made a point light for its mesh (render/emitters.h add_mesh)
+constexpr uint32_t kMaterialArea = 2u;
 
 // A material's texture for the rays (mirror/textures.cpp): a copy of the game's, its mips from at most 256 texels down,
 // shared with the core (an NT handle duplicated into its process: the core closes it), for the core's table at `id`
