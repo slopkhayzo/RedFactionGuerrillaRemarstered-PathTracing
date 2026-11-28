@@ -1482,7 +1482,12 @@ int run(const RunParams& p) {
         // as the last frame left them (the world and the camera stand still), their histories and the frame count too, so
         // the lighting goes on unchanged when the game does. The frame is still answered, after its fence A, so the
         // plugin's seam applies those outputs at once instead of waiting Host.WaitMs for it.
-        if (next && b->game_paused && historyValid && set.generation != 0) {
+        // Only once the plugin has reached the frame (its plugin_frame, stored after its game_paused and its fence A):
+        // answered ahead of it, the core raced thousands of frames ahead (queued up to frame 8402 of 2799), each a wait on
+        // fence A on its queue, with no ring slot to hold it back: the game froze and the whole machine lagged.
+        if (next && b->game_paused && historyValid && set.generation != 0 && rfgrt_ipc::load64(&b->plugin_frame) < next) {
+            next = 0;  // not reached yet: idle below until it is (a published scene or 2 ms)
+        } else if (next && b->game_paused && historyValid && set.generation != 0) {
             if (!pausedNow) logf("paused: the game is paused; no passes until it goes on (frame %lld)", static_cast<long long>(next));
             pausedNow = true;
             ++pausedFrames;
