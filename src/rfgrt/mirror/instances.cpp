@@ -508,12 +508,21 @@ struct MeshMaterialsCtx {
     const rfgrt_scene::MaterialEntry* entries;
     uint32_t count;
     bool partial;  // the pending textures named as none
+    uint32_t bytes;  // the record's, a multiple of 8 (mesh_materials_bytes)
 };
+// OpenRFG (VOM): the record's size, rounded up to the ring's 8 bytes (scene_ring.h RecordHeader): a MaterialEntry is 36
+// bytes since its gloss, and the ring refused a map of an odd number of entries every time, so its mesh waited for good
+// and the rays saw it without materials (the terrain's albedo and its bounce floor: a building's pieces went ever redder).
+uint32_t mesh_materials_bytes(size_t count) {
+    return uint32_t((sizeof(rfgrt_scene::MeshMaterials) + count * sizeof(rfgrt_scene::MaterialEntry) + 7) & ~size_t(7));
+}
 void fill_mesh_materials(uint8_t* dst, void* ctx) {
     const auto& c = *static_cast<const MeshMaterialsCtx*>(ctx);
     auto* r = reinterpret_cast<rfgrt_scene::MeshMaterials*>(dst);
+    const size_t used = sizeof(*r) + c.count * sizeof(rfgrt_scene::MaterialEntry);
+    if (c.bytes > used) memset(dst + used, 0, c.bytes - used);
     r->h.type = rfgrt_scene::kMeshMaterials;
-    r->h.bytes = uint32_t(sizeof(*r) + c.count * sizeof(rfgrt_scene::MaterialEntry));
+    r->h.bytes = c.bytes;
     r->mesh_id = c.mesh;
     r->clear = c.clear;
     r->translucent = c.translucent;
@@ -525,8 +534,8 @@ void fill_mesh_materials(uint8_t* dst, void* ctx) {
     }
 }
 bool write_mesh_materials(uint32_t mesh, const MaterialsWaiting& w, bool partial) {
-    MeshMaterialsCtx c{mesh, w.clear, w.translucent, w.entries.data(), uint32_t(w.entries.size()), partial};
-    const uint64_t bytes = sizeof(rfgrt_scene::MeshMaterials) + w.entries.size() * sizeof(rfgrt_scene::MaterialEntry);
+    const uint32_t bytes = mesh_materials_bytes(w.entries.size());
+    MeshMaterialsCtx c{mesh, w.clear, w.translucent, w.entries.data(), uint32_t(w.entries.size()), partial, bytes};
     if (!rtlink::core_link().ring_write(bytes, &fill_mesh_materials, &c, 0)) return false;
     ++g_materials_records;
     if (partial) ++g_materials_partial;
