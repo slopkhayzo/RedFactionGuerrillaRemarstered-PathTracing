@@ -10,6 +10,10 @@
 // game's units may differ). Without the dome's colours (a retail build) the pass learns the sky as before: the
 // directions seen in the last half minute, their mean for the others, the game's ambient before any.
 //
+// The map and its mean follow what this pass works out over about a dozen frames (kFollow) rather than taking it at once:
+// a direction coming into view or leaving it, the ratio moving, or the game's colours changing with a sector or the time
+// of day would otherwise change the light the rays bring back from one frame to the next, and the lighting flickered.
+//
 // sky_value: [0, kSkyTexels) the map the rays read, [kSkyTexels] its mean, then what was learnt of each direction (rgb,
 // a the frame it was last seen plus one, asuint), then the learnt over the dome's (rgb, a 1 once set).
 
@@ -28,6 +32,14 @@ RWStructuredBuffer<uint> frame_counts : register(u6);  // the frame's counters: 
 
 static const uint kLearnt = kSkyTexels + 1u;
 static const uint kRatio = kSkyTexels * 2u + 1u;
+static const float kFollow = 0.08;  // of the way to the new value each frame: about 95 % in 36 frames
+
+// slot i of sky_value toward c (a 1, asuint) from what it held, at once when it held nothing or something not finite
+void follow(uint i, float3 c) {
+    const float4 old = sky_value[i];
+    const bool had = asuint(old.a) != 0u && all(isfinite(old.rgb));
+    sky_value[i] = float4(had ? lerp(old.rgb, c, kFollow) : c, asfloat(1u));
+}
 
 groupshared float4 gs_learnt[32];  // per wave: the learnt sky's sum (rgb) and its texels
 groupshared float4 gs_seen[32];    // the dome's sum over the same texels (rgb)
@@ -101,10 +113,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     GROUP_SUM(upperDome, upper ? float4(a, 1.0) : float4(0.0, 0.0, 0.0, 0.0), gs_dome);
 
     if (!dome) {  // as before: the directions seen, their mean for the others
-        sky_value[t] = seen ? float4(v.rgb, asfloat(1u)) : float4(0.0, 0.0, 0.0, 0.0);
+        if (seen)
+            follow(t, v.rgb);
+        else
+            sky_value[t] = float4(0.0, 0.0, 0.0, 0.0);
         if (t == 0u) {
             const float3 m = learnt.w > 0.0 ? learnt.rgb / learnt.w : float3(0.0, 0.0, 0.0);
-            sky_value[kSkyTexels] = learnt.w > 0.0 ? float4(m, 1.0) : float4(0.0, 0.0, 0.0, 0.0);
+            if (learnt.w > 0.0) {
+                const float4 old = sky_value[kSkyTexels];
+                sky_value[kSkyTexels] = float4(old.a != 0.0 && all(isfinite(old.rgb)) ? lerp(old.rgb, m, kFollow) : m, 1.0);
+            } else {
+                sky_value[kSkyTexels] = float4(0.0, 0.0, 0.0, 0.0);
+            }
             frame_counts[48] = asuint(m.r);
             frame_counts[49] = asuint(m.g);
             frame_counts[50] = asuint(m.b);
@@ -131,13 +151,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     GroupMemoryBarrierWithGroupSync();
     const float3 ratio = gs_ratio.rgb;
-    sky_value[t] = float4(seen ? v.rgb : a * ratio, asfloat(1u));
+    follow(t, seen ? v.rgb : a * ratio);
     if (t == 0u) {
         // the map's mean over the upper half: the learnt where seen, the dome's (tinted) elsewhere
         const float3 learntUp = learnt.rgb;  // sky_update.hlsl learns the upper half alone
         const float3 sum = learntUp + ratio * max(upperDome.rgb - seenDome.rgb, 0.0);
         const float3 m = upperDome.w > 0.0 ? sum / upperDome.w : float3(0.0, 0.0, 0.0);
-        sky_value[kSkyTexels] = float4(m, 1.0);
+        const float4 old = sky_value[kSkyTexels];
+        sky_value[kSkyTexels] = float4(old.a != 0.0 && all(isfinite(old.rgb)) ? lerp(old.rgb, m, kFollow) : m, 1.0);
         const float3 lm = learnt.w > 0.0 ? learnt.rgb / learnt.w : float3(0.0, 0.0, 0.0);
         const float3 dm = upperDome.w > 0.0 ? upperDome.rgb / upperDome.w : float3(0.0, 0.0, 0.0);
         frame_counts[48] = asuint(lm.r);
