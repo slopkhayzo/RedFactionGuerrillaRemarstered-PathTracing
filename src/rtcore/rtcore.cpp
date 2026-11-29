@@ -1,5 +1,6 @@
 #include "rtcore.h"
 
+#include <cstddef>
 #include <dxgi1_6.h>
 #include <d3d12.h>
 
@@ -337,6 +338,8 @@ ID3D12RootSignature* make_root_signature(ID3D12Device* dev, const D3D12_ROOT_SIG
     ID3D12RootSignature* rs = nullptr;
     if (SUCCEEDED(D3D12SerializeRootSignature(&d, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err)))
         dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs));
+    else if (err)  // OpenRFG64: say why (over 64 DWORDs, overlapping ranges) instead of a bare "root signatures failed"
+        logf("root signature: %.*s", int(err->GetBufferSize()), static_cast<const char*>(err->GetBufferPointer()));
     release(blob);
     release(err);
     return rs;
@@ -390,6 +393,9 @@ struct CompareConstants {
     float reproject[16];  // render-offset space now -> the previous frame's clip space (row-vector)
     float prev[4];        // the previous frame's P22, P32, depth range end; the history's length in frames
 };
+// OpenRFG64: what the traced passes (depth_compare.hlsl, sun_shadow.hlsl) read of it, up to `shadow`, as their root
+// constants: all of it (56) left no room under D3D12's 64-DWORD root signature for the materials' bindings (compareRs)
+constexpr UINT kCompareTracedDwords = UINT(offsetof(CompareConstants, reproject) / 4);
 
 // The GI passes' constant buffer (shaders/gi_*.hlsl, cbuffer Frame): the frame's constants, then the game's lighting.
 struct GiConstants {
@@ -603,7 +609,7 @@ int run(const RunParams& p) {
     compareParams[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
     compareParams[2].Descriptor = {1, 0};
     compareParams[3].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    compareParams[3].Constants = {0, 0, sizeof(CompareConstants) / 4};
+    compareParams[3].Constants = {0, 0, kCompareTracedDwords};
     compareParams[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     compareParams[4].Descriptor = {3, 0};
     compareParams[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
@@ -1986,7 +1992,7 @@ int run(const RunParams& p) {
                     cl->SetComputeRootDescriptorTable(0, table(kTableTrace));
                     cl->SetComputeRootShaderResourceView(1, tlas.address(k));
                     cl->SetComputeRootUnorderedAccessView(2, countsVa);
-                    cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
+                    cl->SetComputeRoot32BitConstants(3, kCompareTracedDwords, &c, 0);
                     cl->SetComputeRootShaderResourceView(4, tlas.instance_table(k));
                     if (sunMaterials) {
                         cl->SetComputeRootDescriptorTable(5, table(kGeoPages));
@@ -2562,11 +2568,11 @@ int run(const RunParams& p) {
                     cl->SetComputeRootUnorderedAccessView(2, countsVa);
                     cl->SetComputeRootShaderResourceView(4, tlas.instance_table(k));
                     c.flags = 1;  // clear the counters
-                    cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
+                    cl->SetComputeRoot32BitConstants(3, kCompareTracedDwords, &c, 0);
                     cl->Dispatch(1, 1, 1);
                     cl->ResourceBarrier(1, &cb);
                     c.flags = reversed ? 2u : 0u;
-                    cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
+                    cl->SetComputeRoot32BitConstants(3, kCompareTracedDwords, &c, 0);
                     cl->Dispatch((set.width + 7) / 8, (set.height + 7) / 8, 1);
                 }
             } else {
