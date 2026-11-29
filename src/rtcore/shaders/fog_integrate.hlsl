@@ -6,8 +6,12 @@
 // light is first averaged with its neighbours' across the screen in its slice (a 3x3 tent: four bilinear reads at the
 // corners between froxels), which takes most of the noise each froxel's average keeps and softens a shaft's edge by
 // about a froxel.
-// OpenRFG64: and the indoor dust (Fog.IndoorDust, probe.z: its extinction per metre), in the air whose sky is hidden
-// (the froxel's sky visibility under kDustSkyOpen, all of it under kDustSkyShut): indoors, under roofs. Unlike the game's
+// OpenRFG64: and the indoor dust (Fog.IndoorDust, probe.z: its extinction per metre), in the air under a ceiling: most
+// of its sky rays meeting something within fog_inject's kRoof (kDustRoofFrom to kDustRoofAll), and its sky hidden (the
+// froxel's sky visibility under kDustSkyOpen, all of it under kDustSkyShut; not at the foot of an outdoor wall). A rock
+// arch or an overhang high above gives none (its open air is no room: that dust glowed in great noisy shafts). Within
+// kDustNear of the camera (none beyond kDustFar), and never taking more than kDustMost of the light along a line of
+// sight (a long room seen end to end glowed as a wall). Unlike the game's
 // fog it has a density of its own, so it is integrated here whole: its light from the sun (the froxel's sun visibility,
 // weighted by the scattering's forward peak: the light shafts through the windows and the grates) and from the sky (its
 // visibility: what comes in through the openings), each per unit of the light, and its transmittance. fog_apply.hlsl
@@ -20,15 +24,22 @@ RWTexture3D<float4> fog_ratio : register(u0);
 
 static const float kDustSkyOpen = 0.5;   // sky visibility from which the air has no dust
 static const float kDustSkyShut = 0.1;   // and under which it has all of it
+static const float kDustRoofFrom = 0.4;  // the share of sky rays meeting a ceiling from which there is dust
+static const float kDustRoofAll = 0.8;   // and from which all of it
+static const float kDustNear = 25.0;     // metres from the camera (view depth) within which all of it
+static const float kDustFar = 40.0;      // and from which none
+static const float kDustMost = 0.25;     // the most of the light the dust takes along a line of sight
 
-float2 vis_at(uint3 id, uint3 n) {
-    if (fog4.y == 0.0) return fog_vis[id].xy;
+// grid g of fog_vis (0: the light, 1: the near-roof share: fog_common.hlsli)
+float4 vis_grid(uint3 id, uint3 n, uint g) {
+    if (fog4.y == 0.0) return fog_vis[uint3(id.xy, id.z + g * n.z)];
     const float2 texel = 1.0 / float2(n.xy);
-    const float3 c = float3((float2(id.xy) + 0.5) * texel, (float(id.z) + 0.5) / float(n.z));
+    const float3 c = float3((float2(id.xy) + 0.5) * texel, vis_depth_tc(float(id.z) + 0.5, n.z, g));
     const float3 dx = float3(0.5 * texel.x, 0.0, 0.0), dy = float3(0.0, 0.5 * texel.y, 0.0);
-    return 0.25 * (fog_vis.SampleLevel(linear_clamp, c - dx - dy, 0).xy + fog_vis.SampleLevel(linear_clamp, c + dx - dy, 0).xy +
-                   fog_vis.SampleLevel(linear_clamp, c - dx + dy, 0).xy + fog_vis.SampleLevel(linear_clamp, c + dx + dy, 0).xy);
+    return 0.25 * (fog_vis.SampleLevel(linear_clamp, c - dx - dy, 0) + fog_vis.SampleLevel(linear_clamp, c + dx - dy, 0) +
+                   fog_vis.SampleLevel(linear_clamp, c - dx + dy, 0) + fog_vis.SampleLevel(linear_clamp, c + dx + dy, 0));
 }
+float2 vis_at(uint3 id, uint3 n) { return vis_grid(id, n, 0).xy; }
 
 [numthreads(8, 8, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
@@ -52,10 +63,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float m = fog_light(v.x, v.y, dir);
         s += m * max(before - t, 0.0);
         before = t;
-        if (probe.z > 0.0) {
-            const float indoor = smoothstep(kDustSkyOpen, kDustSkyShut, v.y);
-            const float z0 = k == 0 ? 0.0 : slice_depth(float(k));
-            const float taken = 1.0 - exp(-probe.z * indoor * len * (slice_depth(float(k + 1)) - z0));
+        const float z0 = k == 0 ? 0.0 : slice_depth(float(k));
+        if (probe.z > 0.0 && z0 < kDustFar && dustT > 1.0 - kDustMost) {
+            const float roofed = smoothstep(kDustRoofFrom, kDustRoofAll, vis_grid(uint3(id.xy, k), n, 1).x);
+            const float indoor = roofed * smoothstep(kDustSkyOpen, kDustSkyShut, v.y);
+            const float z1 = slice_depth(float(k + 1));
+            const float near = 1.0 - smoothstep(kDustNear, kDustFar, 0.5 * (z0 + z1));
+            // (at most what is left of kDustMost)
+            const float taken = min(1.0 - exp(-probe.z * indoor * near * len * (z1 - z0)), 1.0 - (1.0 - kDustMost) / dustT);
             dust += dustT * taken * float2(sun.w != 0.0 ? phase * v.x : 0.0, v.y);
             dustT *= 1.0 - taken;
         }

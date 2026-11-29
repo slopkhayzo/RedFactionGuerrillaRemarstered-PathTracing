@@ -17,11 +17,16 @@
 // froxels past a silhouette, or seen through a crack).
 //   u0 (RGBA16F): the sun's visibility, the sky's, the samples averaged, w the share of the points in front of the
 //   surfaces (1 without Fog.Walls)
+// OpenRFG64: and, in fog_vis's second grid (slice + n: fog_common.hlsli vis_depth_tc), the share of the sky rays that
+// met something within kRoof (x), averaged as the rest: a ceiling near the air, indoors (the indoor dust's gate,
+// fog_integrate.hlsl); a rock arch or an overhang high above is not one. The sky ray is traced in two pieces for it (up
+// to kRoof, then on only if that missed): the sky's visibility as before.
 #include "fog_common.hlsli"
 Texture3D<float4> fog_prev : register(t3);
 RWTexture3D<float4> fog_out : register(u0);
 
 static const float kSkyRay = 250.0;
+static const float kRoof = 12.0;  // OpenRFG64: metres within which what hides the sky is a ceiling (the dust's gate)
 static const uint kYoungRays = 4;  // the rays a froxel without that many samples yet takes (at most kRaysAtMost)
 static const uint kRaysAtMost = 4;  // the rays a frame at most: each frame's share of the sequences
 static const float kSeen = 0.1;     // (Fog.Walls) under this share of its points in front of the surfaces, a froxel takes
@@ -34,11 +39,11 @@ static const uint3 kR3 = uint3(0xD1B54A33u, 0xABC98389u, 0x8CB92BA7u);
 static const uint2 kR2 = uint2(0xC13FA9A9u, 0x91E10DA6u);
 float fixed_unit(uint v) { return float(v >> 8) * (1.0 / 16777216.0); }
 
-bool open_toward(float3 o, float3 d, float tmax) {
+bool open_toward(float3 o, float3 d, float tmin, float tmax) {
     RayDesc ray;
     ray.Origin = o;
     ray.Direction = d;
-    ray.TMin = 0.0;
+    ray.TMin = tmin;
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
@@ -58,13 +63,18 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint3 n = froxel_count();
     if (any(id >= n)) return;
     float4 hist = 0.0;
+    float histRoof = 0.0;  // OpenRFG64: its near-roof share (fog_vis's second grid)
     if (fog3.z != 0.0) {  // the froxel's centre in the previous frame's grid
         const float3 pc = cam_origin.xyz + view_ray_uv((float2(id.xy) + 0.5) / float2(n.xy)) * slice_depth(float(id.z) + 0.5);
         const float4 c = pc.x * reproject[0] + pc.y * reproject[1] + pc.z * reproject[2] + reproject[3];
         if (c.w > 1e-3) {
             const float2 ndc = c.xy / c.w;
             const float3 tc = float3(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5, depth_slice(c.w) / float(n.z));
-            if (all(tc >= 0.0) && all(tc <= 1.0)) hist = fog_prev.SampleLevel(linear_clamp, tc, 0);
+            if (all(tc >= 0.0) && all(tc <= 1.0)) {
+                const float s = tc.z * float(n.z);
+                hist = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 0)), 0);
+                histRoof = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 1)), 0).x;
+            }
         }
     }
     const uint rays = clamp(uint(fog4.x), 1u, kRaysAtMost);
@@ -83,6 +93,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const bool walls = fog4.w != 0.0;
     const float behind = walls ? saturate(1.0 - hist.w / kSeen) : 1.0;
     float2 all = 0.0, front = 0.0;  // the sun's and the sky's visibility summed: over all the points, over those in front
+    float roofAll = 0.0, roofFront = 0.0;  // OpenRFG64: the sky rays that met something within kRoof, the same way
     uint nfront = 0;
     for (uint r = 0; r < k; ++r) {
         const uint i = shadow.w * kRaysAtMost + r;
@@ -98,10 +109,13 @@ void main(uint3 id : SV_DispatchThreadID) {
             v.x = light_through(p, normalize(l + ta * (rr * cos(ph)) + tb * (rr * sin(ph)))) * cloud_vis(p);
         }
         const float3 up = cosine_dir(float3(0, 1, 0), fixed_unit(h5 + i * kR2.x), fixed_unit(h6 + i * kR2.y));
-        v.y = open_toward(p, up, kSkyRay) ? 1.0 : 0.0;
+        const float roof = open_toward(p, up, 0.0, kRoof) ? 0.0 : 1.0;
+        v.y = roof == 0.0 && open_toward(p, up, kRoof, kSkyRay) ? 1.0 : 0.0;
         all += v;
+        roofAll += roof;
         if (seen) {
             front += v;
+            roofFront += roof;
             ++nfront;
         }
     }
@@ -112,4 +126,5 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float2 v = nfront ? front / float(nfront) : all / float(k);
     const float b = nfront ? a : a * behind;
     fog_out[id] = float4(lerp(hist.xy, v, b), samples, walls ? lerp(hist.w, float(nfront) / float(k), a) : 1.0);
+    fog_out[uint3(id.xy, id.z + n.z)] = float4(lerp(histRoof, nfront ? roofFront / float(nfront) : roofAll / float(k), b), 0.0, 0.0, 0.0);
 }

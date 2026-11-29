@@ -15,13 +15,11 @@
 #include "glass_common.hlsli"
 Texture3D<float4> fog_ratio : register(t3);
 
-// The dust's colour: the fog's hue (each sector's: Parker's red, Dust's grey), its brightest channel 1, over the share of
-// the light it scatters (a dust's albedo; brightness probe.w, Fog.IndoorDustLight)
+// The dust's colour: Mars's, a warm tan (the fog's hue took some sectors' grey-teal into blue shafts), over the share
+// of the light it scatters (a dust's albedo; brightness probe.w, Fog.IndoorDustLight)
 static const float kDustAlbedo = 0.25;
-float3 dust_tint() {
-    const float m = max(max(fog_color.r, fog_color.g), fog_color.b);
-    return (m > 1e-4 ? fog_color.rgb / m : float3(1.0, 0.8, 0.6)) * (kDustAlbedo * probe.w);
-}
+static const float3 kDustColour = float3(1.0, 0.78, 0.58);
+float3 dust_tint() { return kDustColour * (kDustAlbedo * probe.w); }
 Texture2D<float4> glass_raw : register(t4);
 RWTexture2D<float4> fog_out : register(u0);
 RWTexture2D<float4> glass_fog : register(u7);

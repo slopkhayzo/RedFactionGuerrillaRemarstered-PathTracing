@@ -1331,10 +1331,15 @@ int run(const RunParams& p) {
                             vd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                             vd.SampleDesc.Count = 1;
                             vd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+                            // OpenRFG64: fog_vis twice as deep: the froxels' light (slices 0..63), then their near-roof
+                            // share (64..127: the indoor dust's gate, fog_inject.hlsl); the descriptor tables had no room
+                            // for a texture of its own
+                            vd.DepthOrArraySize = UINT16(2 * kFogSlices);
                             for (auto& t : set.fog_vis)
                                 if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                              nullptr, IID_PPV_ARGS(&t))))
                                     return fail("the fog's froxels", hr);
+                            vd.DepthOrArraySize = UINT16(kFogSlices);
                             // OpenRFG64: RGBA16F, as the froxels (it was R16F): the ratio, then the indoor dust's light
                             // from the sun and from the sky, and its transmittance (fog_integrate.hlsl)
                             if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -1429,11 +1434,12 @@ int run(const RunParams& p) {
                         D3D12_UNORDERED_ACCESS_VIEW_DESC visUav3{};
                         visUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         visUav3.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
-                        visUav3.Texture3D.WSize = kFogSlices;
+                        visUav3.Texture3D.WSize = 2 * kFogSlices;  // OpenRFG64: both grids (fog_vis is twice as deep)
                         D3D12_SHADER_RESOURCE_VIEW_DESC ratioSrv3 = visSrv3;
                         ratioSrv3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         D3D12_UNORDERED_ACCESS_VIEW_DESC ratioUav3 = visUav3;
                         ratioUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+                        ratioUav3.Texture3D.WSize = kFogSlices;
                         auto depths = [&](UINT t) {  // t0, t1, t4: depth; t2: the previous depth
                             for (UINT s = 0; s < 5; ++s)
                                 if (s != 3) dev->CreateShaderResourceView(s == 2 ? set.prev_depth : set.depth, &depthSrv, at(t + s));
