@@ -4,7 +4,8 @@
 //   rgb: the light the fog scatters toward the camera, fogColor R (1 - T); alpha: T, the game's transmittance to the
 //   surface (per pixel here, per vertex in the game), at least 1e-4
 // R read between froxels at the surface's depth (fog_integrate.hlsl); beyond the grid's far end the fog is taken as lit
-// as in the open. 0 where the main scene has no surface (the sky, the landmark layer): the game's fog stays there.
+// as in the open. 0 where the main scene has no surface (the sky, the landmark layer): the game's fog stays there
+// (OpenRFG64: with the indoor dust on, the dust alone there, over the game's fog: main).
 // And the same in front of the nearest clear glass (fog4.z): at the view depth the glass's light pass keeps for it
 // (glass_light.hlsl, glass_raw's alpha at t4), into glass_fog (u7, the plugin's), which the patched glass shader reads
 // at t21 and puts over the glass and what it reflects in place of the game's fog (patch/glass.h); 0 where no glass. The
@@ -59,5 +60,16 @@ void main(uint3 id : SV_DispatchThreadID) {
         glass_fog[id.xy] = glass ? fog_to(view_ray_uv(uv) * g.t, uv, n) : float4(0.0, 0.0, 0.0, 0.0);
     }
     float3 p;
-    fog_out[id.xy] = position_at(int2(id.xy), p) ? fog_to(p - cam_origin.xyz, uv, n) : float4(0.0, 0.0, 0.0, 0.0);
+    if (position_at(int2(id.xy), p)) {
+        fog_out[id.xy] = fog_to(p - cam_origin.xyz, uv, n);
+    } else if (probe.z > 0.0) {
+        // OpenRFG64: the sky and the landmarks (drawn before the lit passes, with the game's own fog, which stays): only
+        // the indoor dust in front of them, all of it along the column (fog_integrate ends it by kDustFar), so that the
+        // light shafts carry on over the sky seen through an opening
+        const float4 f = fog_ratio.SampleLevel(linear_clamp, float3(uv, 1.0 - 0.5 / float(n.z)), 0);
+        const float3 rgb = dust_tint() * (max(f.y, 0.0) * sun_color.rgb + max(f.z, 0.0) * ambient.rgb);
+        fog_out[id.xy] = float4(rgb, max(saturate(f.w), 1e-4));
+    } else {
+        fog_out[id.xy] = float4(0.0, 0.0, 0.0, 0.0);
+    }
 }
