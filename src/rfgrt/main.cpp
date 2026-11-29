@@ -183,6 +183,7 @@ void init() {
     // the materials' diffuse maps for the rays' hits: only where rays look at surfaces (GI, reflections), with the mirror
     textures::set_enabled(cfg.gi_textures && link.snapshots && (link.gi_rays > 0 || link.refl_enabled));
     textures::set_emission(cfg.gi_emissive, cfg.gi_glow, cfg.gi_self_lit, cfg.gi_effect_glow);
+    textures::set_gloss(cfg.refl_gloss_scale);  // OpenRFG64: Reflections.GlossScale (per-material reflection sharpness)
     textures::set_screens(cfg.gi_screens);  // OpenRFG64: GI.Screens  // OpenRFG64: lamps, screens and glow halos light the rays' hits
     LOG("textures: the materials' diffuse maps %s", textures::enabled() ? "go to the core for the rays' hits (GI.Textures)"
                                                                         : "stay the game's (every hit a plain grey)");

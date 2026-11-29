@@ -163,6 +163,9 @@ struct Config {
     bool refl_enabled = false;
     double refl_length = 100.0;    // the rays' length in metres
     double refl_gloss = 32.0;      // the lobe's exponent around the mirror direction (higher: sharper)
+    // OpenRFG64: each material's lobe exponent is its Specular_Power (0.1..128) times this, 8..1024; 0 every material
+    // Reflections.Gloss (also the fallback: the terrain, what has no Specular_Power)
+    double refl_gloss_scale = 1.0;
     bool refl_glass = true;        // the clear glass reflects (a mirror, Fresnel-weighted; with GI.Glass)
     double refl_glass_f0 = 0.2;    // its reflectance at normal incidence (Schlick's F0: plain glass 0.04, a mirror 1)
     double refl_glass_opacity = 0.8;  // its own lit colour's opacity, times the game's (1: the game's; less: clearer glass)

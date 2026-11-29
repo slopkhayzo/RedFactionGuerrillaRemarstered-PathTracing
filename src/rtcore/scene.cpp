@@ -47,8 +47,14 @@ void pack_material(const MaterialEntry& e, bool texture_ok, uint32_t out[4]) {
     const bool tex = texture_ok && e.texture < kMaxTextures;
     const bool emitter = (e.flags & kMaterialEmitter) != 0;
     // OpenRFG64: bit 29 the terrain's baked colour map (kMaterialTerrain)
+    // OpenRFG64: bits 16-23 the reflections' lobe exponent (MaterialEntry.gloss), log-coded: exp2(code / 16), 0 unset
+    uint32_t gloss = 0;
+    if (std::isfinite(e.gloss) && e.gloss >= 1.0f) {
+        const float code = std::round(16.0f * std::log2(e.gloss));
+        gloss = code < 1.0f ? 1u : code > 255.0f ? 255u : uint32_t(code);
+    }
     out[0] = 0x80000000u | (emitter ? 0x40000000u : 0u) | ((e.flags & kMaterialTerrain) ? 0x20000000u : 0u) |
-             (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
+             (gloss << 16) | (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
     float tu = finite_or(e.tiling[0], 1.0f, -4096.0f, 4096.0f), tv = finite_or(e.tiling[1], 1.0f, -4096.0f, 4096.0f);
     if (tu == 0.0f) tu = 1.0f;
     if (tv == 0.0f) tv = 1.0f;

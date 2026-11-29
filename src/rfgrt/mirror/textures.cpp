@@ -4,6 +4,7 @@
 #include <d3d11.h>
 
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -257,6 +258,17 @@ constexpr size_t kNameCap = 48;
 char g_texture_name[kMaxTextures][kNameCap];
 uint16_t g_texture_frames[kMaxTextures];
 std::atomic<uint64_t> g_screen_materials{0};
+// OpenRFG64 Reflections.GlossScale: a material's reflections' lobe exponent is its Specular_Power (the game clamps it to
+// 0.1..128: rl_material_data_render.cpp) times this, clamped to kGlossMin..kGlossMax (MaterialEntry.gloss); 0: every
+// material Reflections.Gloss. Below kGlossMin the lobe is too wide for one ray a pixel (noise the filter cannot hide).
+std::atomic<float> g_gloss_scale{0.0f};
+constexpr float kGlossMin = 8.0f, kGlossMax = 1024.0f;
+// What the materials read carry (the log line in log_stats): Specular_Power by bucket (<1, 1-4, 4-8, 8-16, 16-32, 32-64,
+// 64-128, 128 and over), how many have none, and how many bind a Specular_Map or a Gloss_Map.
+std::atomic<uint64_t> g_spec_power_buckets[8];
+std::atomic<uint64_t> g_spec_power_none{0}, g_spec_map{0}, g_gloss_map{0};
+std::atomic<float> g_spec_power_min{1e30f}, g_spec_power_max{0.0f};
+
 std::atomic<bool> g_screen_logged{false};
 std::vector<std::string> g_screen_names;  // GI.Screens, lower case
 
@@ -366,6 +378,27 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
         if (constant(m, "Diffuse_Map_TilingU", v, 1)) out->tiling[0] = v[0];
         if (constant(m, "Diffuse_Map_TilingV", v, 1)) out->tiling[1] = v[0];
         if (constant(m, "Self_Illumination", v, 1)) out->self_illumination = v[0];
+        // OpenRFG64: the reflections' sharpness, from the material's Specular_Power (Reflections.GlossScale)
+        if (constant(m, "Specular_Power", v, 1) && v[0] == v[0]) {
+            const float sp = v[0];
+            const int b = sp < 1.0f ? 0 : sp < 4.0f ? 1 : sp < 8.0f ? 2 : sp < 16.0f ? 3 : sp < 32.0f ? 4 : sp < 64.0f ? 5 : sp < 128.0f ? 6 : 7;
+            g_spec_power_buckets[b].fetch_add(1);
+            for (float lo = g_spec_power_min.load(); sp < lo && !g_spec_power_min.compare_exchange_weak(lo, sp);) {}
+            for (float hi = g_spec_power_max.load(); sp > hi && !g_spec_power_max.compare_exchange_weak(hi, sp);) {}
+            const float scale = g_gloss_scale.load();
+            if (scale > 0.0f && sp > 0.0f) {
+                const float e = sp * scale;
+                out->gloss = e < kGlossMin ? kGlossMin : e > kGlossMax ? kGlossMax : e;
+            }
+        } else {
+            g_spec_power_none.fetch_add(1);
+        }
+        {
+            int t = -1;
+            if (texture_by_name(m, &t, "Specular_Map") && t != -1) g_spec_map.fetch_add(1);
+            t = -1;
+            if (texture_by_name(m, &t, "Gloss_Map") && t != -1) g_gloss_map.fetch_add(1);
+        }
         for (uint32_t i = 0; i < 16; ++i) {  // (texture_shaders.txt)
             int t = -1;
             float c[4] = {};
@@ -436,6 +469,10 @@ void set_screens(const std::string& names) {
         }
     }
     LOG("textures: screens that give off light (GI.Screens): %zu names", g_screen_names.size());
+}
+
+void set_gloss(double scale) {
+    g_gloss_scale = float(scale > 0.0 && std::isfinite(scale) ? (scale < 64.0 ? scale : 64.0) : 0.0);
 }
 
 void set_emission(double emissive, double glow, double self_lit, double effect_glow) {
@@ -729,6 +766,18 @@ void log_stats() {
         "self-illuminated (GI.SelfLit %.2f) %llu, screens (by name) %llu", g_emissive.load(), g_glow.load(), g_effect_glow.load(),
         emitters.c_str(), g_self_lit.load(),
         (unsigned long long)g_self_lit_materials.load(), (unsigned long long)g_screen_materials.load());
+    {
+        std::string buckets;
+        const char* names[8] = {"<1", "1-4", "4-8", "8-16", "16-32", "32-64", "64-128", "128+"};
+        for (int i = 0; i < 8; ++i)
+            buckets += std::string(i ? ", " : "") + names[i] + " " + std::to_string(g_spec_power_buckets[i].load());
+        const float lo = g_spec_power_min.load(), hi = g_spec_power_max.load();
+        LOG("textures: materials' Specular_Power (Reflections.GlossScale %.3f: lobe = power x scale, %.0f..%.0f): {%s}, "
+            "min %.2f max %.2f, none %llu; with a Specular_Map %llu, a Gloss_Map %llu",
+            g_gloss_scale.load(), kGlossMin, kGlossMax, buckets.c_str(), lo > hi ? 0.0f : lo, hi,
+            (unsigned long long)g_spec_power_none.load(), (unsigned long long)g_spec_map.load(),
+            (unsigned long long)g_gloss_map.load());
+    }
     FILE* t = nullptr;
     if (_wfopen_s(&t, (session::run_dir() + L"\\texture_shaders.txt").c_str(), L"w") == 0 && t) {
         fprintf(t, "core texture id -> the material shader (handle) it was last read with\n");

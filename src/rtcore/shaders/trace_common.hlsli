@@ -9,7 +9,8 @@ RaytracingAccelerationStructure scene : register(t5);
 StructuredBuffer<uint4> instances : register(t6);
 ByteAddressBuffer pages[64] : register(t0, space1);  // the geometry pool
 // The meshes' materials (scene.h): a slot of 32 entries a mesh (its index in its geometry table's header), an entry per
-// material map entry: x bits 0-15 its diffuse map's texture + 1 (0: none), bit 31 set when the entry is known; y its
+// material map entry: x bits 0-15 its diffuse map's texture + 1 (0: none), bits 16-23 its reflections' lobe exponent
+// (OpenRFG64: exp2(code / 16), 0 unset; material_gloss), bit 31 set when the entry is known; y its
 // tiling (half2); z its colour's r and g (half2); w its colour's b and its self-illumination (half2).
 static const uint kMaterialSlots = 16384;
 static const uint kMaterialEntries = 32;
@@ -781,6 +782,21 @@ float hit_mean(uint instance, uint geometry) {
     const float3 m = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, float2(0.5, 0.5),
                                                                                       float(levels) - 1.0).rgb * color;
     return all(m == m) ? dot(saturate(m), lw) : gi.z;
+}
+
+// OpenRFG64: the reflections' lobe exponent of the material a ray hit (its Specular_Power x Reflections.GlossScale,
+// scene.cpp pack_material), `fallback` (Reflections.Gloss) where it has none: no material, not known, the terrain.
+float material_gloss(uint instance, uint geometry, float fallback) {
+    const uint4 g = instances[instance];
+    const uint page = g.x & 0xFFu;
+    if (page >= 64u) return fallback;
+    const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
+    const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + geometry * 8);
+    if (head.y >= kMaterialSlots || geo.y >= kMaterialEntries) return fallback;
+    const uint x = materials[head.y * kMaterialEntries + geo.y].x;
+    const uint code = (x >> 16) & 0xFFu;
+    if ((x & 0x80000000u) == 0u || (x & 0x20000000u) != 0u || code == 0u) return fallback;
+    return exp2(float(code) / 16.0);
 }
 
 // The scale for a hit the game drew (or the radiance cache holds): its material first (no ray when both floors give it

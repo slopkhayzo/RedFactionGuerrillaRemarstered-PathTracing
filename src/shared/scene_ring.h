@@ -93,6 +93,9 @@ struct MaterialEntry {
     float self_illumination;   // Self_Illumination: the lit colour goes from albedo x light to albedo x 4 (0 without);
                                // with kMaterialEmitter, the light it gives off instead (GI.Emissive, GI.Glow)
     uint32_t flags;            // kMaterial*
+    // OpenRFG64: the reflections' lobe exponent for this material (Specular_Power x Reflections.GlossScale, clamped by the
+    // plugin; mirror/textures.cpp); 0 unset: Reflections.Gloss (reflect_trace.hlsl)
+    float gloss;
 };
 // OpenRFG64: a material that gives off light of its own (rfg-lightsource: lamps, screens, signs; the rfg-vfx-glow
 // shaders: the halos drawn over them): its texture times its colour times self_illumination, for the rays. Solid, it is

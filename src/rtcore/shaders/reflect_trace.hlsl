@@ -7,6 +7,9 @@
 // One ray a pixel and frame, about the mirror direction off the surface's geometric normal (the normal map's detail
 // stays the shader's own, in its fresnel and specular map), spread over a cosine-power lobe of exponent gi.x; passes 2
 // and 3 (refl_temporal, gi_filter) average it over frames and neighbours.
+// OpenRFG64: the exponent is the pixel's own material's (its Specular_Power x Reflections.GlossScale: material_gloss),
+// found by the camera ray below; gi.x (Reflections.Gloss) where that ray meets something else or the material has none
+// (the terrain, skinned meshes off their TLAS pose), so metal, glass and paint reflect as sharp as the game draws them.
 // OpenRFG64: the normal is the triangle's under the pixel (a ray from the camera to the depth's point), the depth's
 // neighbours' only where that ray meets something else (the TLAS and the depth disagree: skinning, LODs): from the
 // depth alone it changed with DLAA's jitter at every edge and far away (its precision), and the reflection flickered.
@@ -28,6 +31,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const float3 v = normalize(p - cam_origin.xyz);
+    float gloss = gi.x;
     {
         const float zd = length(p - cam_origin.xyz);
         RayDesc pr;
@@ -42,13 +46,14 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float3 nt = hit_normal(pq.CommittedInstanceID(), pq.CommittedGeometryIndex(), pq.CommittedPrimitiveIndex(),
                                          pq.CommittedObjectToWorld3x4(), v);
             if (dot(nt, -v) > 0.0) n = nt;
+            gloss = material_gloss(pq.CommittedInstanceID(), pq.CommittedGeometryIndex(), gi.x);
         }
     }
     const float3 r0 = reflect(v, n);
     const uint h1 = hash((id.x * 73856093u) ^ (id.y * 19349663u) ^ ((shadow.w * 16u + 11u) * 83492791u));
     const uint h2 = hash(h1 + 0x9E3779B9u);
     const float u1 = float(h1 & 0xFFFFFFu) / 16777216.0, u2 = float(h2 & 0xFFFFFFu) / 16777216.0;
-    const float e = max(gi.x, 1.0);
+    const float e = max(gloss, 1.0);
     const float cos_t = pow(max(u1, 1e-6), 1.0 / (e + 1.0)), sin_t = sqrt(max(1.0 - cos_t * cos_t, 0.0));
     const float phi = 6.2831853 * u2;
     const float3 t1 = normalize(abs(r0.y) < 0.99 ? cross(r0, float3(0, 1, 0)) : cross(r0, float3(1, 0, 0)));
