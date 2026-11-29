@@ -199,6 +199,24 @@ std::string shaders_described(const std::unordered_map<uint32_t, uint64_t>& coun
 // buildShadowParamsProjectionTexture lays them down: one texture across its size / g_cloudShadowScale / 2 metres,
 // wrapping (its snap to whole tiles around the camera drops out), u = x 2 s / width - 2 s scroll.y, v = z 2 s / height +
 // 2 s scroll.x. None while the core has not got the texture.
+// OpenRFG64: the sky dome's ten colours (frame_scene.h sky_colors), the game's own function's (it blends the districts'
+// and the hours' values and applies their HDR intensity, as object_skybox_update_render_all hands them to rfg-skybox).
+void fill_sky(rfgrt_frame::SlotHeader* h) {
+    h->sky_valid = 0;
+    if (!rfg::rva::game_time_of_day_get_skybox_tod_colors) return;  // a retail build: not found by name
+    using Get = void(__cdecl*)(float*);
+    float c[40];
+    __try {
+        rfg::fn<Get>(rfg::rva::game_time_of_day_get_skybox_tod_colors)(c);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    for (float v : c)
+        if (!std::isfinite(v) || v < 0.0f || v > 1e4f) return;
+    memcpy(h->sky_colors, c, sizeof(c));
+    h->sky_valid = 1;
+}
+
 void fill_clouds(rfgrt_frame::SlotHeader* h) {
     memset(h->cloud_uv, 0, sizeof(h->cloud_uv));
     memset(h->cloud_shadow, 0, sizeof(h->cloud_shadow));
@@ -1306,6 +1324,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
         h->light_color[3] = scale;
     }
     fill_clouds(h);
+    fill_sky(h);
     h->skin_count = skin_n;
     h->bone_count = bone_n;
     h->skins_dropped = skins_dropped;

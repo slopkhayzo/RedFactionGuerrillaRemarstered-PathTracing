@@ -4,17 +4,19 @@
 // in that ambient colour, not the sky behind them. sky_update.hlsl learns the drawn sky from the pixels that show it
 // (the previous frame's colour where neither frame had a surface: the far plane, not the landmark layer), away from the
 // sun's disk and glow (its light comes as the sun's, sun_at), into an octahedral map of the whole sphere (32 x 32
-// texels of about 6 degrees); sky_resolve.hlsl averages it over frames and keeps the mean of what it saw for the
-// directions not seen yet. Below the horizon, and before any sky was seen, the game's own ambient colours stay.
+// texels of about 6 degrees); sky_resolve.hlsl averages it over frames. OpenRFG64: sky_resolve.hlsl also lays the game's
+// own sky dome (its ten colours and its fog, as rfg-skybox draws them) over every direction, so the sky is known from
+// the first frame and follows a district's or an hour's change at once; what was seen stays over it for 5 seconds.
+// Without the dome's colours it keeps the mean of what it saw for the directions not seen yet. Below the horizon, and
+// before any sky is known, the game's own ambient colours stay.
 //
 // The sky the game draws is far darker than its ambient colour (about 0.1 against 0.4 in its shaders' units by day: it
 // lit its shade brighter than its sky would), so GI.SkyDrawn (sky_probe.z) has three settings: 0 the game's ambient
 // colour; 1 the drawn sky's colour (each direction's, relative to the others) at the brightness of the game's ambient;
 // 2 the drawn sky as it is; values between blend.
 RWStructuredBuffer<uint> sky_accum : register(u4);    // per texel: r, g, b sums (1/256 units), count
-RWStructuredBuffer<float4> sky_value : register(u5);  // per texel: rgb the radiance, a the frame it was last seen plus
-                                                      // one (asuint; 0: not seen in the last half minute); [kSkyTexels]:
-                                                      // the mean of those seen (a 1)
+RWStructuredBuffer<float4> sky_value : register(u5);  // per texel: rgb the radiance, a non-zero where known;
+                                                      // [kSkyTexels]: their mean (a 1); then sky_resolve.hlsl's own
 
 static const uint kSkyRes = 32u;
 static const uint kSkyTexels = kSkyRes * kSkyRes;

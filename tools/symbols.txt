@@ -28,6 +28,9 @@ var Num_saved_games
 # OpenRFG64: the game's pause count (game_is_paused: > 0), so the core skips its passes while paused. Added by hand: 0 in the
 # two retail builds, found by name in OpenRFG64's PDB.
 var Game_paused_count
+# OpenRFG64: the sky dome's ten colours (object_skybox.cpp: rfg-skybox's Hemisphere_colors), so the core knows the sky
+# from the first frame. Added by hand: 0 in the two retail builds (the core then learns the sky as before).
+fn game_time_of_day_get_skybox_tod_colors
 var Update_list_uisave
 var Directory_cache_loaded
 var Main_menu_loading_options

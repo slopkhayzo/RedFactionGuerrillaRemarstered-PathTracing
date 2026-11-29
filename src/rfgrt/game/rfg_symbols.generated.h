@@ -90,6 +90,7 @@ inline uint32_t Keen_input_system = 0x018E76C0;  // Steam 0x018E86C0; keen::Inpu
 inline uint32_t Main_menu_auto_catch_done = 0x02802571;  // Steam 0x02803571; bool
 inline uint32_t Num_saved_games = 0x0280711C;  // Steam 0x0280811C; int
 inline uint32_t Game_paused_count = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): volatile int
+inline uint32_t game_time_of_day_get_skybox_tod_colors = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): void __cdecl(rl_color_float*)
 inline uint32_t Update_list_uisave = 0x0280710B;  // Steam 0x02808128; bool
 inline uint32_t Directory_cache_loaded = 0x021328DF;  // Steam 0x021338DF; bool
 inline uint32_t Main_menu_loading_options = 0x02802578;  // Steam 0x02803578; bool
@@ -352,6 +353,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Main_menu_auto_catch_done, {0x02802571, 0x02803571}},
     {&rva::Num_saved_games, {0x0280711C, 0x0280811C}},
     {&rva::Game_paused_count, {0x0, 0x0}},
+    {&rva::game_time_of_day_get_skybox_tod_colors, {0x0, 0x0}},
     {&rva::Update_list_uisave, {0x0280710B, 0x02808128}},
     {&rva::Directory_cache_loaded, {0x021328DF, 0x021338DF}},
     {&rva::Main_menu_loading_options, {0x02802578, 0x02803578}},
@@ -541,6 +543,7 @@ inline constexpr RvaEntry kRvaTable[] = {
 namespace size {
 inline uint32_t rfg_do_frame = 303;
 inline uint32_t gameseq_get_state = 22;
+inline uint32_t game_time_of_day_get_skybox_tod_colors = 0;  // OpenRFG64 only (by hand)
 inline uint32_t main_menu_handle_selection = 528;
 inline uint32_t hud_ui_save_load_selection_made = 711;
 inline uint32_t keen__SaveData__SaveDataProviderWin32Steam__writeFileToSteamStorage = 232;

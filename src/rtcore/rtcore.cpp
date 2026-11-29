@@ -770,7 +770,8 @@ int run(const RunParams& p) {
             if (FAILED(hr = dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&skyResolvePso)))) return fail("sky resolve pipeline", hr);
             skyAccum = make_buffer(dev, D3D12_HEAP_TYPE_DEFAULT, uint64_t(kSkyTexels) * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            skyValue = make_buffer(dev, D3D12_HEAP_TYPE_DEFAULT, uint64_t(kSkyTexels + 1) * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+            // the map, its mean, what was learnt of each direction, the learnt sky over the dome's (sky_resolve.hlsl)
+            skyValue = make_buffer(dev, D3D12_HEAP_TYPE_DEFAULT, uint64_t(kSkyTexels * 2 + 2) * 16, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (!skyAccum || !skyValue) return fail("the sky map", E_OUTOFMEMORY);
             skyOn = b->gi_sky_drawn > 0.0f;
@@ -1570,9 +1571,11 @@ int run(const RunParams& p) {
                                 memcpy(&v, &u, 4);
                                 return v;
                             };
-                            logf("sky: the drawn sky's mean radiance (%.4f %.4f %.4f) over %u of 1024 directions; at the top centre "
+                            logf("sky: the drawn sky's mean radiance (%.4f %.4f %.4f) over %u of 1024 directions; the game's sky "
+                                 "dome's (%.4f %.4f %.4f; 0 without its colours), the learnt over it %.3f; at the top centre "
                                  "the pass reads the lit colour (%.4f %.4f %.4f), depth %.6f, previous depth %.6f, flags 0x%X",
-                                 fl(c[48]), fl(c[49]), fl(c[50]), c[51], fl(c[52]), fl(c[53]), fl(c[54]), fl(c[55]), fl(c[56]), c[57]);
+                                 fl(c[48]), fl(c[49]), fl(c[50]), c[51], fl(c[58]), fl(c[59]), fl(c[62]), fl(c[63]), fl(c[52]),
+                                 fl(c[53]), fl(c[54]), fl(c[55]), fl(c[56]), c[57]);
                         }
                         if (probeFrame[k] && probeFrame[k] == slotFrame[k] && c[32] == 0x50524F42u) {
                             auto f32 = [](uint32_t u) {
@@ -2071,6 +2074,17 @@ int run(const RunParams& p) {
                             constexpr size_t kTexAt = 16 + sizeof(rfgrt_frame::Emitter) * rfgrt_frame::kMaxEmitters;
                             static_assert(kTexAt + sizeof(uint32_t) * rfgrt_frame::kMaxEmitters <= kEmitterCbBytes, "emitter cb");
                             if (count) memcpy(ec + kTexAt, h->emitter_texture, sizeof(uint32_t) * count);
+                            // OpenRFG64: the sky dome (sky_resolve.hlsl sky_dome): the game's ten colours, then x 1 with
+                            // them, y the far clip (the dome's fog spans it)
+                            constexpr size_t kSkyAt = kTexAt + sizeof(uint32_t) * rfgrt_frame::kMaxEmitters;
+                            float dome[44] = {};
+                            static_assert(kSkyAt + sizeof(dome) <= kEmitterCbBytes, "emitter cb: the sky dome");
+                            if (h && h->sky_valid && std::isfinite(h->camera.far_clip) && h->camera.far_clip > 1.0f) {
+                                memcpy(dome, h->sky_colors, sizeof(h->sky_colors));
+                                dome[40] = 1.0f;
+                                dome[41] = h->camera.far_clip;
+                            }
+                            memcpy(ec + kSkyAt, dome, sizeof(dome));
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }
                         if (const D3D12_GPU_VIRTUAL_ADDRESS eva = screenQuads.data(k)) cl->SetComputeRootShaderResourceView(16, eva);

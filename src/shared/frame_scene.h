@@ -174,6 +174,12 @@ struct SlotHeader {
     uint32_t screen_quads_dropped;  // more than kMaxScreenQuads: the last left out
     uint32_t pad7[2];
     ScreenQuad screen_quads[kMaxScreenQuads];
+    // OpenRFG64: the sky dome's ten colours as the game draws it this frame (game_time_of_day_get_skybox_tod_colors:
+    // west rows 0-4 from the horizon up, east rows 5-9; rtcore's sky_resolve.hlsl lays them over the sky as rfg-skybox
+    // does), sky_valid 1 when read (0: the core learns the sky from the screen alone).
+    float sky_colors[10][4];
+    uint32_t sky_valid;
+    uint32_t pad8[3];
 };
 
 // A slot: the header, then max_instances Instance records, max_skins Skin records and max_bones Bone matrices.

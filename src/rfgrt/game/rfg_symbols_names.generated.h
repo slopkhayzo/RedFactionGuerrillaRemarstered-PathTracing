@@ -22,6 +22,7 @@ inline ::openrfg64::Name kOpenRFG64Names[] = {
     {&rva::Main_menu_auto_catch_done, 'v', "Main_menu_auto_catch_done", nullptr, nullptr, nullptr, 0},
     {&rva::Num_saved_games, 'v', "Num_saved_games", nullptr, nullptr, nullptr, 0},
     {&rva::Game_paused_count, 'v', "Game_paused_count", nullptr, nullptr, nullptr, 0},
+    {&rva::game_time_of_day_get_skybox_tod_colors, 'f', "game_time_of_day_get_skybox_tod_colors", nullptr, "(rl_color_float*)", &size::game_time_of_day_get_skybox_tod_colors, 0},
     {&rva::Update_list_uisave, 'v', "Update_list_uisave", nullptr, nullptr, nullptr, 0},
     {&rva::Directory_cache_loaded, 'v', "Directory_cache_loaded", nullptr, nullptr, nullptr, 0},
     {&rva::Main_menu_loading_options, 'v', "Main_menu_loading_options", nullptr, nullptr, nullptr, 0},
