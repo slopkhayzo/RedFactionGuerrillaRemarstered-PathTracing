@@ -62,6 +62,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 p;
     if (position_at(int2(id.xy), p)) {
         fog_out[id.xy] = fog_to(p - cam_origin.xyz, uv, n);
+    } else if (cloud2.w > 0.0) {
+        // OpenRFG64 Fog.SkyHaze: the sky and the landmarks as fogged as the terrain at the far plane (cloud2.w, view depth),
+        // the same fog_to as a surface there (its light, Fog.Near's share, the indoor dust in front). The game's own sky fog
+        // stays under it: low over the horizon, where the terrain's fog reaches all but its colour, they read as one haze
+        // (with the game's alone, the land in front faded brighter than the sky and the distant mountains behind it);
+        // overhead the fog thins with height and the sky keeps its colour.
+        const float4 f = fog_to(view_ray_uv(uv) * cloud2.w, uv, n);
+        fog_out[id.xy] = float4(max(f.rgb, 0.0), max(f.a, 1e-4));
     } else if (probe.z > 0.0) {
         // OpenRFG64: the sky and the landmarks (drawn before the lit passes, with the game's own fog, which stays): only
         // the indoor dust in front of them, all of it along the column (fog_integrate ends it by kDustFar), so that the

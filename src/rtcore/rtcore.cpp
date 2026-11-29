@@ -847,6 +847,9 @@ int run(const RunParams& p) {
                         logf("fog: in front of the clear glass too, when the plugin gives it a texture (Fog.Glass): at the "
                              "glass's depth, the patched glass shader's t21, over the glass and what it reflects in place of the "
                              "game's fog");
+                if (b->fog_sky_haze)
+                    logf("fog: the sky and the landmark layer fogged as the terrain at the far plane (Fog.SkyHaze), in the GI's "
+                         "sky too");
                 if (b->fog_density != 1.0f) logf("fog: its density %g times the game's (Test.FogDensity)", b->fog_density);
                 if (b->fog_dust > 0.0f)
                     logf("fog: indoor dust (Fog.IndoorDust) %.1f%% of the light taken over 10 m where the sky is hidden, "
@@ -2134,7 +2137,7 @@ int run(const RunParams& p) {
                             g.cloud2[0] = h->cloud_shadow[0];
                             g.cloud2[1] = h->cloud_shadow[1];
                             memcpy(&g.cloud2[2], &id, sizeof(id));
-                            g.cloud2[3] = 0.0f;
+                            g.cloud2[3] = 0.0f;  // OpenRFG64: or the sky haze's far plane, below with the fog
                             if (id) ++cloudFrames;
                         }
                         g.probe[0] = b->probe_x > 0.0f && b->probe_x < 1.0f ? b->probe_x : 0.5f;
@@ -2158,6 +2161,10 @@ int run(const RunParams& p) {
                             g.fog4[0] = float(b->fog_rays > 0 ? b->fog_rays : 1);
                             g.fog4[1] = b->fog_filter ? 1.0f : 0.0f;
                             g.fog4[3] = b->fog_walls ? 1.0f : 0.0f;
+                            // OpenRFG64 Fog.SkyHaze: the far plane the sky is fogged at (cloud2.w, the one spare constant;
+                            // 0 off): the real far clip, not the grid's clamped end, as the terrain beyond it gets its fog
+                            const float hazeFar = std::isfinite(farPlane) && farPlane > 1.0f ? farPlane : 0.0f;
+                            g.cloud2[3] = b->fog_sky_haze ? hazeFar : 0.0f;
                             // the fog in front of the clear glass (fog_apply.hlsl, after the glass's passes): written then,
                             // and the glass's reflections left unfaded (the patched glass shader fogs them with the glass)
                             g.fog4[2] = set.glass_fog && set.glass_raw && glassPso && glassFilterPso && set.glass ? 1.0f : 0.0f;

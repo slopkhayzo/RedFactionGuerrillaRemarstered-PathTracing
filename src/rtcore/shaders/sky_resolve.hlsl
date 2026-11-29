@@ -46,6 +46,15 @@ groupshared float4 gs_seen[32];    // the dome's sum over the same texels (rgb)
 groupshared float4 gs_dome[32];    // the dome's sum over the upper half (rgb) and its texels
 groupshared float4 gs_ratio;
 
+// OpenRFG64 Fog.SkyHaze (cloud2.w: the far plane, 0 off): the map's colour c along dir under the fog the screen lays over
+// the sky (fog_apply.hlsl), so that the GI's and the reflections' sky low over the horizon has the haze the screen shows.
+// As fog in the open there: the game's fog colour (its light 1 over it, fog_common.hlsli fog_light), over pi as the map.
+float3 hazed(float3 dir, float3 c) {
+    if (cloud2.w <= 0.0) return c;
+    const float t = fog_transmittance(dir * cloud2.w);
+    return lerp(fog_color.rgb / PI, c, saturate(t));
+}
+
 // A texel's direction (the centre of its cell of sky_oct's map)
 float3 sky_dir(uint t) {
     const float2 p = (float2(float(t % kSkyRes), float(t / kSkyRes)) + 0.5) / float(kSkyRes) * 2.0 - 1.0;
@@ -114,7 +123,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 
     if (!dome) {  // as before: the directions seen, their mean for the others
         if (seen)
-            follow(t, v.rgb);
+            follow(t, hazed(sky_dir(t), v.rgb));
         else
             sky_value[t] = float4(0.0, 0.0, 0.0, 0.0);
         if (t == 0u) {
@@ -151,7 +160,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     GroupMemoryBarrierWithGroupSync();
     const float3 ratio = gs_ratio.rgb;
-    follow(t, seen ? v.rgb : a * ratio);
+    follow(t, hazed(dir, seen ? v.rgb : a * ratio));
     if (t == 0u) {
         // the map's mean over the upper half: the learnt where seen, the dome's (tinted) elsewhere
         const float3 learntUp = learnt.rgb;  // sky_update.hlsl learns the upper half alone

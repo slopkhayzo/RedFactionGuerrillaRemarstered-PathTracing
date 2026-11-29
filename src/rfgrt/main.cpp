@@ -156,6 +156,7 @@ void init() {
     link.fog_filter = cfg.fog_filter;
     link.fog_walls = cfg.fog_walls;
     link.fog_glass = cfg.fog_glass;
+    link.fog_sky_haze = cfg.fog_sky_haze;
     {  // OpenRFG64 Fog.IndoorDust: the share of the light taken over 10 m, as an extinction per metre
         const double share = cfg.fog_indoor_dust < 0.0 ? 0.0 : cfg.fog_indoor_dust > 0.9 ? 0.9 : cfg.fog_indoor_dust;
         link.fog_dust = float(-std::log(1.0 - share) / 10.0);

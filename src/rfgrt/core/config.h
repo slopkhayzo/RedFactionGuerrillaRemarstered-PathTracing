@@ -143,6 +143,7 @@ struct Config {
     // the grates (light shafts) and dimly by the sky: the share of the light it takes over 10 m (0: none, at most 0.9)
     double fog_indoor_dust = 0.15;
     double fog_indoor_dust_light = 1.0;  // how bright that dust shines in the light that reaches it (0 to 10)
+    bool fog_sky_haze = true;  // OpenRFG64 Fog.SkyHaze: the sky fogged as the terrain at the far plane (fog_apply.hlsl)
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)

@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 40;  // 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
+constexpr uint32_t kVersion = 41;  // 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -163,6 +163,10 @@ struct Block {
     // roofs; 0: none), and Fog.IndoorDustLight: how bright it shines in the light reaching it (1)
     float fog_dust;
     float fog_dust_light;
+    // OpenRFG64 Fog.SkyHaze: 1 the sky and the landmark layer fogged as the terrain at the far plane (fog_apply.hlsl,
+    // sky_resolve.hlsl); a pair with the spare int that follows, keeping the layout's 8-byte steps
+    int32_t fog_sky_haze;
+    int32_t fog_spare;
     int32_t host_fog;  // the core: 1 when it writes the fog texture of the frame resources it queues with (host_generation)
     // The clear glass's reflections (Reflections.Glass): on, its reflectance at normal incidence (Reflections.GlassReflectance)
     int32_t refl_glass;

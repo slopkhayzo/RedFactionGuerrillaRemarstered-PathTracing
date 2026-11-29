@@ -66,7 +66,8 @@ cbuffer Frame : register(b0) {
                           // when the froxels' points behind the scene's surfaces are left out (Fog.Walls, fog_inject.hlsl)
     float4 cloud;         // the game's cloud shadows (frame_scene.h): xy the scale from a point's x and z to the cloud
                           // texture's uv, zw its offset (the scroll)
-    float4 cloud2;        // x, y: the shadow's scale and bias; z: the cloud texture's id + 1 (asuint; 0 none)
+    float4 cloud2;        // x, y: the shadow's scale and bias; z: the cloud texture's id + 1 (asuint; 0 none); w: OpenRFG64
+                          // Fog.SkyHaze's far plane (m; 0 off: fog_apply.hlsl, sky_resolve.hlsl hazed)
 };
 
 static const float PI = 3.14159265;
