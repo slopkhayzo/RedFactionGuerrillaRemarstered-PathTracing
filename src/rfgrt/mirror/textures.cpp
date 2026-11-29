@@ -252,6 +252,9 @@ constexpr const char* kTraitConstants[] = {"Self_Illumination", "illum_cycle", "
 static_assert(sizeof(kTraitMaps) / sizeof(kTraitMaps[0]) == 16 && sizeof(kTraitConstants) / sizeof(kTraitConstants[0]) == 16,
               "16 of each");
 std::atomic<uint32_t> g_texture_traits[kMaxTextures];
+// OpenRFG64: and, where its material was taken for an emitter, the light it gives the rays (0: none), to name the props
+// that glow where the game draws them unlit (GI.SelfLit's materials)
+std::atomic<float> g_texture_light[kMaxTextures];
 // and its file name and frames (the bitmap manager's entry): the screens are told by name. Their materials are the
 // buildings' ordinary ones, Self_Illumination 0, and the game drew them dark too: its flat fill made them look lit.
 constexpr size_t kNameCap = 48;
@@ -590,6 +593,7 @@ bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out) {
         g_texture_frames[out->texture] = uint16_t(frames);
         g_texture_traits[out->texture].store(traits);
         g_texture_shader[out->texture].store(shader + 1u);
+        g_texture_light[out->texture].store((out->flags & rfgrt_scene::kMaterialEmitter) ? out->self_illumination : 0.0f);
     }
     return true;
 }
@@ -800,6 +804,7 @@ void log_stats() {
                         unsigned(g_texture_frames[i]), s - 1u);
                 for (uint32_t b = 0; b < 32; ++b)
                     if (traits & (1u << b)) fprintf(t, " %s", b < 16 ? kTraitMaps[b] : kTraitConstants[b - 16]);
+                if (const float light = g_texture_light[i].load(); light > 0.0f) fprintf(t, "; EMITTER light %.2f", light);
                 fprintf(t, "\n");
             }
         fclose(t);
