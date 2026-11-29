@@ -727,8 +727,10 @@ void on_seam(uint8_t* graphics, uint8_t* scene) {
                     core_ok ? link.glass_srv() : nullptr, core_ok ? link.glass_refl_srv() : nullptr,
                     core_ok && link.block()->host_fog ? link.fog_srv() : nullptr, core_ok ? link.sun_tint_srv() : nullptr,
                     core_ok && link.block()->host_fog ? link.glass_fog_srv() : nullptr,
-                    // OpenRFG64: only this frame's (a tint a frame old would fringe the window frames as the view moves)
-                    core_ok && answered ? link.view_tint_srv() : nullptr);
+                    // OpenRFG64: the glass's tint. Its multiply is recorded at the end of the scene thread's lit passes,
+                    // before this seam (the list runs after it): it reads what the texture holds then, this frame's once
+                    // the wait on fence B above is done; on a frame the core missed, as the glass's t17 does, its last.
+                    core_ok ? link.view_tint_srv() : nullptr);
         lights::on_seam(answered, core_ok);  // the dynamic lights' masks, bound in this frame's lighting passes
     }
     saved.restore(ctx);
