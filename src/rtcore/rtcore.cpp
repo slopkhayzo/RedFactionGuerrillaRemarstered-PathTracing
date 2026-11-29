@@ -71,6 +71,55 @@ void logf(const char* fmt, ...) {
     if (g_p && g_p->log) g_p->log(line);
 }
 
+// OpenRFG64: the radiance cache's lighting epoch. The cache keeps the game's lit colour of surfaces it saw, and a cell off
+// screen kept it for half a minute: crossing from one sector to the next (each has its own sun, ambient and fog, Parker's
+// red, Dust's grey) the rays' bounce light stayed the old sector's. When the game's ambient, back ambient, sun or fog
+// colour has moved more than kEpochChange (of its size) from the colours at the last epoch, a new epoch starts at this
+// frame; cells not updated since count as empty for the rays (radiance_cache.hlsli), which then light the hit with the
+// game's lighting of now, and a cell seen again leaves the old light at once (cache_resolve.hlsl). The GI constants carry
+// it in world.w (frame + 1, 0 with the cache off).
+uint64_t light_epoch(const float* ambient, const float* back, const float* sun, const float* fog, uint64_t frame) {
+    constexpr float kEpochChange = 0.25f;
+    static float ref[4][3];
+    static bool have = false;
+    static uint64_t epoch = 0;
+    static uint64_t count = 0;
+    const float* now[4] = {ambient, back, sun, fog};
+    for (const float* v : now)
+        for (int c = 0; c < 3; ++c)
+            if (!std::isfinite(v[c])) return epoch;
+    float worst = 0.0f;
+    for (int i = 0; i < 4; ++i) {
+        float diff = 0.0f, size = 0.0f;
+        for (int c = 0; c < 3; ++c) {
+            diff += std::fabs(now[i][c] - ref[i][c]);
+            size += std::fabs(ref[i][c]);
+        }
+        const float change = diff / (size > 0.02f ? size : 0.02f);
+        if (change > worst) worst = change;
+    }
+    if (have && worst <= kEpochChange) return epoch;
+    for (int i = 0; i < 4; ++i)
+        for (int c = 0; c < 3; ++c) ref[i][c] = now[i][c];
+    if (have) {
+        epoch = frame;
+        if (++count <= 20 || count % 100 == 0)
+            logf("radiance cache: the game's lighting moved %.0f%% (ambient %.3f %.3f %.3f, sun %.3f %.3f %.3f, fog %.3f %.3f "
+                 "%.3f): the cells not seen since frame %llu are dropped for the rays (epoch %llu)",
+                 worst * 100.0f, ambient[0], ambient[1], ambient[2], sun[0], sun[1], sun[2], fog[0], fog[1], fog[2],
+                 static_cast<unsigned long long>(frame), static_cast<unsigned long long>(count));
+    }
+    have = true;
+    return epoch;
+}
+
+// The frames since the epoch as the shaders take it (world.w - 1, exact in a float up to 2^24): a cell last updated at
+// frame f is of this lighting when shadow.w - f <= the age (wrap-safe in uint); no epoch yet, or a long one, keeps all.
+uint32_t epoch_age(uint64_t epoch, uint64_t frame) {
+    const uint64_t age = frame - epoch;
+    return age < 0xFFFFFFu ? uint32_t(age) : 0xFFFFFFu;
+}
+
 int fail(const char* what, HRESULT hr) {
     logf("%s failed 0x%08lX", what, static_cast<unsigned long>(hr));
     if (g_p && g_p->block) {
@@ -1968,7 +2017,7 @@ int run(const RunParams& p) {
                         g.gi2[2] = b->gi_sun_bounce_albedo;  // GI.SunBounceAlbedo (trace_common.hlsli bounce_scale)
                         g.gi2[3] = b->gi_shade_bounce_albedo;  // GI.ShadeBounceAlbedo (the same)
                         memcpy(g.world, h->render_offset, sizeof(float) * 3);
-                        g.world[3] = cacheOn ? 1.0f : 0.0f;
+                        g.world[3] = cacheOn ? float(epoch_age(light_epoch(h->ambient, h->back_ambient, h->light_color, h->fog_color, next), next)) + 1.0f : 0.0f;  // OpenRFG64: frames since the lighting epoch + 1
                         g.sky_probe[0] = skyOn ? 1.0f : 0.0f;
                         g.sky_probe[1] = 0.990268f;  // cos 8 degrees: the sun's disk and glow
                         g.sky_probe[2] = b->gi_sky_drawn;
@@ -2384,7 +2433,7 @@ int run(const RunParams& p) {
                         g.gi2[0] = 1.0f;
                         g.gi2[1] = b->gi_sky;
                         memcpy(g.world, h->render_offset, sizeof(float) * 3);
-                        g.world[3] = cacheOn ? 1.0f : 0.0f;
+                        g.world[3] = cacheOn ? float(epoch_age(light_epoch(h->ambient, h->back_ambient, h->light_color, h->fog_color, next), next)) + 1.0f : 0.0f;  // OpenRFG64: frames since the lighting epoch + 1
                         g.sky_probe[0] = skyOn ? 1.0f : 0.0f;
                         g.sky_probe[1] = 0.990268f;
                         g.sky_probe[2] = b->gi_sky_drawn;

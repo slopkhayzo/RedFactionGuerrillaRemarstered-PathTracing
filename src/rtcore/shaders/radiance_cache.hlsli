@@ -57,6 +57,11 @@ void cache_cell(float3 p, float3 n, float dist, out uint base, out uint key) {
     cache_key(c, (level << 3) | cache_facing(n), base, key);
 }
 
+// OpenRFG64: whether a cell (its value) holds the game's lighting of now: updated since the lighting last moved (rtcore.cpp
+// light_epoch: a sector's own sun, ambient and fog; world.w the frames since, + 1). A cell from before is left for the
+// rays to light with the lighting of now, or Parker's red stayed in the bounce light all through Dust.
+bool cache_fresh(float4 v) { return (shadow.w + 1u) - asuint(v.a) <= uint(world.w) - 1u; }
+
 // The radiance the cache holds for a surface point (its normal facing where the ray came from); false if none.
 bool cache_radiance(float3 p, float3 n, out float3 L) {
     L = 0;
@@ -67,6 +72,7 @@ bool cache_radiance(float3 p, float3 n, out float3 L) {
         if (cache_keys[base + i] != key) continue;
         const float4 v = cache_value[base + i];
         if (asuint(v.a) == 0u) return false;  // made this frame, not averaged yet
+        if (!cache_fresh(v)) return false;  // OpenRFG64: from before the lighting moved
         L = v.rgb;
         return true;
     }
@@ -95,7 +101,7 @@ float cache_radiance_smooth(float3 p, float3 n, out float3 L) {
         for (uint j = 0; j < kCacheBucket; ++j) {
             if (cache_keys[base + j] != key) continue;
             const float4 v = cache_value[base + j];
-            if (asuint(v.a) != 0u && all(isfinite(v.rgb))) {
+            if (asuint(v.a) != 0u && all(isfinite(v.rgb)) && cache_fresh(v)) {
                 L += v.rgb * w;
                 wsum += w;
             }

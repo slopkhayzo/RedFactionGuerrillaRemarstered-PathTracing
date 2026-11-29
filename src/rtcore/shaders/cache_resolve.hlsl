@@ -20,7 +20,9 @@ void main(uint3 id : SV_DispatchThreadID) {
         // frame: kept at a sixteenth, its light stayed on the walls for seconds after the light was gone. The sky's and
         // the sun's light change far slower than that, and keep the running average.
         const float3 lw = float3(0.2126, 0.7152, 0.0722);
-        const float rate = now - last < 60u ? (dot(mean, lw) < 0.5 * dot(v.rgb, lw) ? 0.5 : 0.0625) : 0.25;
+        // OpenRFG64: and a cell from before the game's lighting last moved (a new sector's sun, ambient and fog;
+        // radiance_cache.hlsli cache_fresh) half the way a frame too, the old sector's colour gone in a few frames.
+        const float rate = !cache_fresh(v) ? 0.5 : now - last < 60u ? (dot(mean, lw) < 0.5 * dot(v.rgb, lw) ? 0.5 : 0.0625) : 0.25;
         v.rgb = had ? lerp(v.rgb, mean, rate) : mean;
         v.a = asfloat(now);
         cache_value[s] = v;
