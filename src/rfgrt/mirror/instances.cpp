@@ -487,6 +487,7 @@ struct MaterialsWaiting {
     int64_t since = 0, checked = -1;
 };
 std::unordered_map<uint32_t, MaterialsWaiting> g_materials_waiting;
+uint64_t g_terrain_materials = 0;  // OpenRFG64: height meshes given their baked colour map
 std::atomic<size_t> g_materials_waiting_n{0};  // its size, for the log (another thread)
 constexpr int64_t kMaterialsWait = 300;
 uint64_t g_materials_records = 0, g_materials_partial = 0, g_materials_unread = 0, g_material_entries = 0,
@@ -520,7 +521,10 @@ bool write_mesh_materials(uint32_t mesh, const MaterialsWaiting& w, bool partial
     if (partial) ++g_materials_partial;
     return true;
 }
-void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent, bool skinned = false) {
+// `terrain`: a height mesh's map. Its entries (the LOD materials) all get the subzone's baked colour map, which only
+// the far LODs' materials name; a map without one sends nothing (the core keeps GI.TerrainAlbedo there).
+void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent, bool skinned = false,
+                         bool terrain = false) {
     if (mesh < g_mesh_materials.size() && g_mesh_materials[mesh] == kMatDone) return;
     if (mesh >= (1u << 24)) return;
     if (mesh >= g_mesh_materials.size()) g_mesh_materials.resize(size_t(mesh) + 1024, kMatNew);
@@ -535,7 +539,22 @@ void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint
         if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
             const uint32_t n = num < rfgrt_scene::kMaxMaterialEntries ? num : rfgrt_scene::kMaxMaterialEntries;
             w.entries.resize(n);
-            for (uint32_t i = 0; i < n; ++i) {
+            uint32_t comb = textures::kNone;
+            for (uint32_t i = 0; i < n && terrain && comb == textures::kNone; ++i) comb = textures::terrain_colour(materials[i]);
+            if (terrain) {
+                if (comb == textures::kNone) {
+                    st = kMatDone;  // no baked colour: left unknown
+                    return;
+                }
+                for (auto& e : w.entries) {
+                    e = rfgrt_scene::MaterialEntry{};
+                    e.texture = comb;
+                    e.tiling[0] = e.tiling[1] = 1.0f;
+                    e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                }
+                ++g_terrain_materials;
+            }
+            for (uint32_t i = 0; i < n && !terrain; ++i) {
                 if (!textures::material_entry(materials[i], &w.entries[i])) ++g_materials_unread;
                 // OpenRFG64: a character's materials never give off light: its self-illuminated cloth (GI.SelfLit) lit
                 // up bright as a lamp (the yellow trousers)
@@ -941,10 +960,11 @@ void log_stats(Stats st) {
         static_cast<unsigned long long>(g_material_textured), static_cast<unsigned long long>(g_materials_unread));
     textures::log_stats();
     LOG("instances: probe: material maps drawing a road shader (rl_terrain_road_layer2/3/4: %08X %08X %08X) among the "
-        "meshes walked: %llu (%llu instances so far); height mesh maps read %llu; terrain and road materials logged %zu",
+        "meshes walked: %llu (%llu instances so far); height meshes given their baked colour map %llu; road materials "
+        "logged %zu",
         g_shader_handles[kFirstRoadShader], g_shader_handles[kFirstRoadShader + 1], g_shader_handles[kFirstRoadShader + 2],
         static_cast<unsigned long long>(g_road_maps_n), static_cast<unsigned long long>(g_road_instances),
-        static_cast<unsigned long long>(g_terrain_maps_n), g_probed_materials.size());
+        static_cast<unsigned long long>(g_terrain_materials), g_probed_materials.size());
     screen_quads::log_stats();
     LOG("instances: the lighting constants of the lit passes in %llu of %llu scenes; render()'s renderer held others in %llu "
         "of them (the fog off or of another colour in %llu)",
@@ -1188,7 +1208,9 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
             }
             if (cls == g_class.height_mesh) {
                 const int32_t sub = rfg::field<int32_t>(inst, rfg::off::HeightMesh_subMeshIndex);
-                probe_terrain(inst);  // OpenRFG64: the terrain's textures, logged (the first few materials)
+                // OpenRFG64: its subzone's baked colour map for the rays' hits (mirrors: roads' and ground's colour)
+                send_mesh_materials(mesh, rfg::field<const uint8_t*>(inst, rfg::off::HeightMesh_subMeshIndex - uint32_t(sizeof(void*))),
+                                    0, 0, false, true);
                 if (sample && !sampled_terrain) {
                     sampled_terrain = true;
                     const float* tp = reinterpret_cast<const float*>(inst + rfg::off::HeightMesh_targetPosition);

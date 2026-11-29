@@ -39,6 +39,10 @@ State state(uint32_t id);
 // A material (its handle in a material map's entries): its diffuse map (id_of), the constants the game's shaders take with
 // it. False when it cannot be read (out: no texture, the defaults). Any thread the snapshot runs on.
 bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out);
+// OpenRFG64: a terrain material's baked colour map (the subzone's "...comb" texture, 512 texels over its 256 m height
+// mesh, which the game draws far terrain with): the core's id (id_of), kNone if the material has none. Any thread the
+// snapshot runs on.
+uint32_t terrain_colour(uint32_t material_handle);
 // Render thread, at the seam, before fence A's signal for `frame`: sends the copies whose frame the core has queued
 // (`core_queued`: a frame it queues after reading the record waits on a later fence value, after the copy), then copies a
 // few of the textures asked for since (their device objects are the game's: read there), sent at a later seam.

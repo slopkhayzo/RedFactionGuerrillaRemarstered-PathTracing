@@ -354,9 +354,10 @@ bool describe(uint8_t* geometry, uint8_t* desc, uint8_t* init, Creator creator, 
         s.weight_offset = rfg::field<uint32_t>(format, rfg::off::VertexFormat_attributeOffsets + uint32_t(weight) * 4);
         s.skinned = s.bone_offset + 4 <= s.stride && s.weight_offset + 4 <= s.stride;
     }
-    if (s.terrain)
+    if (s.terrain) {
         s.source = kSourceTerrain;
-    else if (s.stride < 12 || s.pos_offset + 12 > s.stride)
+        s.uv = true;  // OpenRFG64: made from the grid cell (fill_mesh), for the subzone's baked colour map
+    } else if (s.stride < 12 || s.pos_offset + 12 > s.stride)
         return ++g_n.skip_layout, false;
     // The texture coordinates (TexCoord0): x16y16_sint, which the game's vertex shaders scale by 1/1024, else half or
     // float pairs; for the rays' hits to read the materials' textures.
@@ -533,7 +534,17 @@ void fill_mesh(uint8_t* dst, void* ctx) {
             memcpy(skin + size_t(i) * 8 + 4, v + s.weight_offset, 4);
         }
     }
-    if (s.uv) {
+    if (s.uv && s.terrain) {
+        // OpenRFG64: the terrain's baked colour map (textures::terrain_colour) lies over the height mesh's 256 x 256
+        // cells, one metre each; v runs against z, as the material's layer transforms (128, -128) have it
+        auto* uv = reinterpret_cast<float*>(dst + s.layout.uv);
+        for (uint32_t i = 0; i < s.vertex_count; ++i) {
+            float p[3];
+            terrain_position(s.vertices + size_t(i) * s.stride, p);
+            uv[size_t(i) * 2] = p[0] * (1.0f / 256.0f);
+            uv[size_t(i) * 2 + 1] = 1.0f - p[2] * (1.0f / 256.0f);
+        }
+    } else if (s.uv) {
         auto* uv = reinterpret_cast<float*>(dst + s.layout.uv);
         for (uint32_t i = 0; i < s.vertex_count; ++i) {
             const uint8_t* v = s.vertices + size_t(i) * s.stride + s.uv_offset;
@@ -976,6 +987,7 @@ Terrain terrain(const std::unique_lock<std::mutex>&, uint32_t mesh_id, uint8_t* 
     s.id = p.id;
     s.source = kSourceTerrain;
     s.terrain = true;
+    s.uv = true;  // OpenRFG64: from the grid cell (fill_mesh)
     s.vertices = p.vertices.data();
     s.vertex_count = p.vertex_count;
     s.stride = 4;
