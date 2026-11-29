@@ -78,38 +78,52 @@ void logf(const char* fmt, ...) {
 // frame; cells not updated since count as empty for the rays (radiance_cache.hlsli), which then light the hit with the
 // game's lighting of now, and a cell seen again leaves the old light at once (cache_resolve.hlsl). The GI constants carry
 // it in world.w (frame + 1, 0 with the cache off).
+// The colours compared are a running average (kSmooth of each new frame's): the game's ambient flips between two values
+// from one frame to the next (0.139 and 0.091 in Dust), and a lightning flash lasts a few frames; compared raw, both
+// started thousands of epochs a run (one every few frames), and the cache never kept off-screen light.
 uint64_t light_epoch(const float* ambient, const float* back, const float* sun, const float* fog, uint64_t frame) {
     constexpr float kEpochChange = 0.25f;
+    constexpr float kSmooth = 0.05f;
     static float ref[4][3];
+    static float avg[4][3];
     static bool have = false;
     static uint64_t epoch = 0;
     static uint64_t count = 0;
+    static uint64_t last_frame = ~0ull;
     const float* now[4] = {ambient, back, sun, fog};
     for (const float* v : now)
         for (int c = 0; c < 3; ++c)
             if (!std::isfinite(v[c])) return epoch;
+    if (!have) {
+        for (int i = 0; i < 4; ++i)
+            for (int c = 0; c < 3; ++c) ref[i][c] = avg[i][c] = now[i][c];
+        have = true;
+        last_frame = frame;
+        return epoch;
+    }
+    if (frame == last_frame) return epoch;  // GI and reflections both ask each frame: one step of the average a frame
+    last_frame = frame;
+    for (int i = 0; i < 4; ++i)
+        for (int c = 0; c < 3; ++c) avg[i][c] += (now[i][c] - avg[i][c]) * kSmooth;
     float worst = 0.0f;
     for (int i = 0; i < 4; ++i) {
         float diff = 0.0f, size = 0.0f;
         for (int c = 0; c < 3; ++c) {
-            diff += std::fabs(now[i][c] - ref[i][c]);
+            diff += std::fabs(avg[i][c] - ref[i][c]);
             size += std::fabs(ref[i][c]);
         }
         const float change = diff / (size > 0.02f ? size : 0.02f);
         if (change > worst) worst = change;
     }
-    if (have && worst <= kEpochChange) return epoch;
+    if (worst <= kEpochChange) return epoch;
     for (int i = 0; i < 4; ++i)
-        for (int c = 0; c < 3; ++c) ref[i][c] = now[i][c];
-    if (have) {
-        epoch = frame;
-        if (++count <= 20 || count % 100 == 0)
-            logf("radiance cache: the game's lighting moved %.0f%% (ambient %.3f %.3f %.3f, sun %.3f %.3f %.3f, fog %.3f %.3f "
+        for (int c = 0; c < 3; ++c) ref[i][c] = avg[i][c];
+    epoch = frame;
+    if (++count <= 20 || count % 100 == 0)
+        logf("radiance cache: the game's lighting moved %.0f%% (ambient %.3f %.3f %.3f, sun %.3f %.3f %.3f, fog %.3f %.3f "
                  "%.3f): the cells not seen since frame %llu are dropped for the rays (epoch %llu)",
-                 worst * 100.0f, ambient[0], ambient[1], ambient[2], sun[0], sun[1], sun[2], fog[0], fog[1], fog[2],
-                 static_cast<unsigned long long>(frame), static_cast<unsigned long long>(count));
-    }
-    have = true;
+                 worst * 100.0f, avg[0][0], avg[0][1], avg[0][2], avg[2][0], avg[2][1], avg[2][2], avg[3][0], avg[3][1],
+                 avg[3][2], static_cast<unsigned long long>(frame), static_cast<unsigned long long>(count));
     return epoch;
 }
 
