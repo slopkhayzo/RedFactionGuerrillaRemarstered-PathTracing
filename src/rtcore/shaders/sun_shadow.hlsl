@@ -51,11 +51,12 @@ bool position_at(int2 p, out float3 pos) {
 
 // How much of the sun gets through along dir: 0 behind anything opaque, the translucent glass's share for each pane
 // crossed (RT_THROUGH: smooth, not the random share of the rays that pass).
-float sun_through(float3 origin, float3 dir) {
+// OpenRFG64: tmin, the hits nearer than that left out (kTerminatorSkip: the surface's own facets near the terminator).
+float sun_through(float3 origin, float3 dir, float tmin) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
-    ray.TMin = 0.0;
+    ray.TMin = tmin;
     ray.TMax = 5000.0;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
@@ -101,6 +102,12 @@ bool on_pane(float3 p, float dist) {
 // for that): this share of it.
 static const float kPaneSky = 0.3;
 
+// OpenRFG64: the shadow terminator (main): metres of the sun rays' start left out, from triangles whose normal's cosine
+// to the sun is under kTerminatorFrom (none) down to kTerminatorTo (all of it)
+static const float kTerminatorSkip = 0.5;
+static const float kTerminatorFrom = 0.15;
+static const float kTerminatorTo = -0.05;
+
 uint hash(uint x) {  // lowbias32
     x ^= x >> 16;
     x *= 0x7feb352dU;
@@ -139,13 +146,22 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 b = cross(to_sun, t);
         const uint rays = max(shadow.x, 1u);
         const float spread = asfloat(shadow.y);
+        // OpenRFG64: the shadow terminator. n is the triangle's own normal (from the depths), the game shades with the
+        // mesh's smooth one: on a low-poly surface (characters, vehicles, rocks) where a triangle already turns from the
+        // sun but the smooth normal still faces it, the rays went straight back into the mesh and the whole triangle went
+        // dark, its polygons showing. There the rays leave out what is within kTerminatorSkip (the surface's own facets;
+        // the game's N.L darkens it smoothly), ramping in from facets just facing the sun (kTerminatorFrom) to those just
+        // turned away (kTerminatorTo); what shades it from further away (a wall, a roof) still does. Lights' shadows do
+        // the same (light_shadow.hlsl: no rays at all from a triangle facing away).
+        const float facing = dot(n, to_sun);
+        const float tmin = kTerminatorSkip * saturate((kTerminatorFrom - facing) / (kTerminatorFrom - kTerminatorTo));
         const float rotation = float(hash(id.x + id.y * 4099u + shadow.w * 16777619u) & 0xFFFFu) / 65536.0 * 6.2831853;
         float lit = 0.0;
         for (uint i = 0; i < rays; ++i) {
             const float radius = sqrt((float(i) + 0.5) / float(rays));
             const float angle = rotation + float(i) * 2.3999632;  // golden angle
             const float3 dir = normalize(to_sun + (t * cos(angle) + b * sin(angle)) * (radius * spread));
-            lit += sun_through(origin, dir);
+            lit += sun_through(origin, dir, tmin);
         }
         sun_seen = lit / float(rays);
     }
