@@ -164,6 +164,7 @@ bool Link::create_region() {
     block_->shadow_sun_angle_deg = opt_.shadow_sun_angle;
     block_->shadow_filter_radius = opt_.shadow_filter_radius;
     block_->shadow_history = opt_.shadow_history;
+    block_->shadow_terminator_skip = opt_.shadow_terminator_skip;
     block_->ao_rays = opt_.ao_rays;
     block_->light_masks = opt_.light_masks;
     block_->gi_bounce = opt_.gi_bounce;

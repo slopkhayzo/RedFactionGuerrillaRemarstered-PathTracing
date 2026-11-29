@@ -24,7 +24,8 @@ cbuffer Frame : register(b0) {
     float4 cam_forward;
     float4 cam_origin;
     float4 proj;       // P00, P11, P22, P32 of the game's projection
-    float4 range;      // x: the main scene's depth range end; y: the AO rays' length (m); z: AO rays a pixel (0: none)
+    float4 range;      // x: the main scene's depth range end; y: the AO rays' length (m); z: AO rays a pixel (0: none);
+                       // OpenRFG (VOM) w: the shadow terminator's skip (m; Shadows.TerminatorSkip, 0: none)
     float4 sun;        // xyz: toward the sun (rl_light::m_light_direction); w: 1 when there is a sun
     uint2 size;
     float tolerance;
@@ -104,7 +105,7 @@ static const float kPaneSky = 0.3;
 
 // OpenRFG64: the shadow terminator (main): metres of the sun rays' start left out, from triangles whose normal's cosine
 // to the sun is under kTerminatorFrom (none) down to kTerminatorTo (all of it)
-static const float kTerminatorSkip = 0.5;
+#define kTerminatorSkip (range.w)  // OpenRFG (VOM): Shadows.TerminatorSkip (0.5 m as it came)
 static const float kTerminatorFrom = 0.15;
 static const float kTerminatorTo = -0.05;
 

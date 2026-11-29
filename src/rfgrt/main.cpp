@@ -114,6 +114,7 @@ void init() {
     link.shadow_sun_angle = float(cfg.shadow_sun_angle);
     link.shadow_filter_radius = cfg.shadow_filter_radius;
     link.shadow_history = cfg.shadow_history;
+    link.shadow_terminator_skip = float(cfg.shadow_terminator_skip < 0.0 ? 0.0 : cfg.shadow_terminator_skip > 2.0 ? 2.0 : cfg.shadow_terminator_skip);
     // The path-traced irradiance holds the occlusion already: no ambient occlusion rays on top of it (R stays 1), unless
     // AO.WithGI asks for them.
     const bool gi_traced = cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_mode == rfgrt_ipc::kModeSunShadows;

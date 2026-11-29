@@ -164,9 +164,11 @@ struct Block {
     float fog_dust;
     float fog_dust_light;
     // OpenRFG64 Fog.SkyHaze: 1 the sky and the landmark layer fogged as the terrain at the far plane (fog_apply.hlsl,
-    // sky_resolve.hlsl); a pair with the spare int that follows, keeping the layout's 8-byte steps
+    // sky_resolve.hlsl); a pair with the field that follows, keeping the layout's 8-byte steps
     int32_t fog_sky_haze;
-    int32_t fog_spare;
+    // OpenRFG (VOM) Shadows.TerminatorSkip: metres of the sun rays' start a triangle turned from the sun leaves out
+    // (sun_shadow.hlsl, the shadow terminator; 0: none). Was the spare int beside fog_sky_haze.
+    float shadow_terminator_skip;
     int32_t host_fog;  // the core: 1 when it writes the fog texture of the frame resources it queues with (host_generation)
     // The clear glass's reflections (Reflections.Glass): on, its reflectance at normal incidence (Reflections.GlassReflectance)
     int32_t refl_glass;

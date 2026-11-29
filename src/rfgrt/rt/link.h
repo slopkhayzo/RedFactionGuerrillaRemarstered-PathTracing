@@ -33,6 +33,7 @@ struct Options {
     float shadow_sun_angle = 0.5f;
     int shadow_filter_radius = 2;
     int shadow_history = 12;
+    float shadow_terminator_skip = 0.5f;  // OpenRFG (VOM) Shadows.TerminatorSkip
     int ao_rays = 0;          // 0: no ambient occlusion
     float ao_radius = 2.0f;
     int debug_view = 0;

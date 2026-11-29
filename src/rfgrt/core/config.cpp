@@ -91,6 +91,7 @@ Config load_config(const std::wstring& ini) {
     c.shadow_sun_angle = get_double(ini, L"Shadows", L"SunAngle", 0.5);
     c.shadow_filter_radius = get_int(ini, L"Shadows", L"FilterRadius", 2);
     c.shadow_history = get_int(ini, L"Shadows", L"History", 12);
+    c.shadow_terminator_skip = get_double(ini, L"Shadows", L"TerminatorSkip", 0.5);
     c.shadow_specular = get_double(ini, L"Shadows", L"Specular", 0.0);
     c.ao_enabled = get_int(ini, L"AO", L"Enabled", 1) != 0;
     c.ao_rays = get_int(ini, L"AO", L"Rays", 2);
