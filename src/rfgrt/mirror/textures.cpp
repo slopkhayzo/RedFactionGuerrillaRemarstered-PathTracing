@@ -374,7 +374,7 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
     __try {
         using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
         const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
-        if (!m) return false;
+        if (!m || material_data_unset(m)) return false;  // (unset: as the fault below would)
         using TextureByName = bool(__thiscall*)(const uint8_t*, int*, const char*);
         const TextureByName texture_by_name = rfg::fn<TextureByName>(rfg::rva::Material_getTextureDataByName);
         int tex = -1;
@@ -549,12 +549,22 @@ bool data_size(const void* data, uint32_t* width, uint32_t* height) {
 
 State state(uint32_t id) { return id < kMaxTextures ? State(g_state[id].load()) : kFailed; }
 
+const uint8_t* material_data(const uint8_t* m) {
+    const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
+    return reinterpret_cast<uintptr_t>(d) < 0x100000 ? nullptr : d;
+}
+
+bool material_data_unset(const uint8_t* m) {
+    const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
+    return d && !material_data(m);
+}
+
 uint32_t terrain_colour(uint32_t material_handle) {
     int comb = -1;
     __try {
         using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
         const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(material_handle, false);
-        const uint8_t* d = m ? *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data) : nullptr;
+        const uint8_t* d = m ? material_data(m) : nullptr;
         if (d) comb = texture_named(d, "comb.");
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         comb = -1;
@@ -687,7 +697,7 @@ void log_material_layout(const char* what, uint32_t handle) {
     __try {
         using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
         const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
-        const uint8_t* d = m ? *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data) : nullptr;
+        const uint8_t* d = m ? material_data(m) : nullptr;
         if (d) {
             // rl_material_data: shader_handle 0x00, mat_flags 0x08, num_textures (u16) 0x0C, num_constants (u8) 0x0E,
             // textures 0x10 and constant_block 0x18 (self-relative offsets; textures 0 or -1: none)

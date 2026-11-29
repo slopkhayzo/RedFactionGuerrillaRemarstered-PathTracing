@@ -150,7 +150,7 @@ uint32_t material_shader(uint32_t handle) {
     using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
     __try {
         const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
-        const uint8_t* d = m ? *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data) : nullptr;
+        const uint8_t* d = m ? textures::material_data(m) : nullptr;  // (not a pointer yet: as the fault would)
         return d ? *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader) : 0xFFFFFFFFu;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0xFFFFFFFFu;
@@ -247,10 +247,9 @@ uint32_t transparent_entries(const uint32_t* materials, uint32_t num, uint32_t* 
             if (!m) continue;
             const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
             if (!d) continue;
-            // OpenRFG64: a material whose data is not a pointer yet (seen: 0x20000) ends the map's read exactly as the
-            // fault reading it would (the __except below), without the access violation: each one used up one of the
-            // crash log's 4 reports, which a real crash later would then not get.
-            if (reinterpret_cast<uintptr_t>(d) < 0x100000) {
+            // OpenRFG64: data not a pointer yet (textures::material_data) ends the map's read as the fault reading it
+            // would (the __except below), without the access violation.
+            if (textures::material_data_unset(m)) {
                 *translucent = 0;
                 return 0;
             }

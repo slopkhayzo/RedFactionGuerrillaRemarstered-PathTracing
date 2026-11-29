@@ -45,6 +45,12 @@ bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out);
 // mesh, which the game draws far terrain with): the core's id (id_of), kNone if the material has none. Any thread the
 // snapshot runs on.
 uint32_t terrain_colour(uint32_t material_handle);
+// OpenRFG64: a resolved material's rl_material_data (rl_material::m_data), nullptr when it has none or the field is not a
+// pointer yet (seen: 0x20000, a material still loading). Reading through such a value faulted every run: caught, but each
+// fault took one of the crash log's 4 reports, which a real crash later would then not get. Faults if `m` is unreadable.
+const uint8_t* material_data(const uint8_t* m);
+// The field holds something other than null that is not a pointer (see material_data).
+bool material_data_unset(const uint8_t* m);
 // Render thread, at the seam, before fence A's signal for `frame`: sends the copies whose frame the core has queued
 // (`core_queued`: a frame it queues after reading the record waits on a later fence value, after the copy), then copies a
 // few of the textures asked for since (their device objects are the game's: read there), sent at a later seam.
