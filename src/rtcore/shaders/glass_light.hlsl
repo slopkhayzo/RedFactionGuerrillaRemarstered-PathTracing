@@ -25,7 +25,7 @@
 RWStructuredBuffer<uint> frame_counts : register(u6);
 RWTexture2D<float4> glass_refl : register(u7);
 Texture2D<float4> prev_raw : register(t3);
-static const float kGlassBlur = 0.05;  // OpenRFG64: the widest cone (radians) a window's reflection is averaged over  // `traced` as the previous frame left it (rtcore.cpp copies it before this pass)
+static const float kGlassBlur = 0.05;  // OpenRFG64: was the widest cone (radians) of a window's reflection's texture; unused  // `traced` as the previous frame left it (rtcore.cpp copies it before this pass)
 
 // The previous frame's light of the glass at hp: its sample where hp was on screen then (`reproject`), if that frame saw
 // glass there at about the view depth hp had for it (what the pack keeps). None after a cut (flags & 8: no history).
@@ -159,18 +159,17 @@ void main(uint3 id : SV_DispatchThreadID) {
             // the reflection's footprint: a pixel's, from the camera to the glass and on (a mirror keeps the cone)
             const float pixelAngle = 2.0 / (proj.y * float(size.y));
             const bool hit0 = g.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
-            // OpenRFG64 Reflections.BlurDistance (glass.z): the further what it reflects, the wider the footprint its
-            // texture is read over (up to kGlassBlur radians more), so far roads and terrain soften. Only the texture:
-            // more rays here (four on a cone, inlined) made the driver take ~19 s to compile this pass at the core's
-            // start, past the plugin's 3 s wait for the scene ring, which then sent no scene all session (<10 fps).
-            const float blur = glass.z > 0.0 ? saturate((hit0 ? g.CommittedRayT() : 2000.0) / glass.z) : 0.0;
-            const float cone = kGlassBlur * blur;
+            // OpenRFG64: the texture at the pixel's own footprint. Reflections.BlurDistance (glass.z) once widened it with
+            // the distance (up to kGlassBlur radians more), which read far textures at coarser mips: they looked low
+            // resolution rather than blurred. glass_filter.hlsl blurs the reflection on screen instead. (No more rays
+            // here: four on a cone, inlined, made the driver take ~19 s to compile this pass at the core's start, past
+            // the plugin's 3 s wait for the scene ring, which then sent no scene all session: <10 fps.)
             if (!hit0)
                 lr = sky_mirror(rd);  // OpenRFG64: the sky as drawn, sharp where on screen
             else
                 lr = mirror_radiance(o, rd, g.CommittedRayT(), g.CommittedInstanceID(), g.CommittedGeometryIndex(),
                                      g.CommittedPrimitiveIndex(), g.CommittedTriangleBarycentrics(), g.CommittedObjectToWorld3x4(),
-                                     float2(pixelAngle * t, pixelAngle + cone));
+                                     float2(pixelAngle * t, pixelAngle));
             const float f0 = saturate(glass.x);
             const float fresnel = f0 + (1.0 - f0) * pow(1.0 - saturate(dot(-dir, n)), 5.0);
             // as the game's colours: the radiance times pi (its lit colour, the drawn sky's), the fog's share left (the

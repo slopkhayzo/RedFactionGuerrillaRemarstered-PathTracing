@@ -20,7 +20,7 @@
 Texture2D<float4> raw : register(t3);       // glass_light.hlsl's
 Texture2D<float4> refl_raw : register(t4);  // what the glass reflects, glass_light.hlsl's
 RWTexture2D<float4> glass_refl : register(u7);
-static const float kReflBlur = 4.0;  // the blur's widest radius (pixels at 1080 lines)
+static const float kReflBlur = 5.0;  // the blur's widest radius (pixels at 1080 lines)
 
 float4 blurred_reflection(int2 px, GlassSample g) {
     const float4 c = refl_raw[px];
