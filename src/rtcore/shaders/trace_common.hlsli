@@ -380,7 +380,14 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
         s.mean = terrain.rgb;
         return s;
     }
-    s.known = true;
+    // OpenRFG64: the terrain's baked colour map (bit 29, kMaterialTerrain): still the terrain (not known: GI.TerrainAlbedo
+    // and the radiance cache's light, as the game draws it), its texture only the detail over that (below)
+    const bool ground = (mat.x & 0x20000000u) != 0u;
+    s.known = !ground;
+    if (ground) {
+        s.albedo = terrain.rgb;
+        s.mean = terrain.rgb;
+    }
     s.glow = f16tof32(mat.w >> 16);
     s.emit = (mat.x & 0x40000000u) != 0u;
     const uint tex = mat.x & 0xFFFFu;
@@ -400,9 +407,14 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
     lod = clamp(lod, 0.0, float(levels) - 1.0);
     const float4 texel = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, lod);
     const float3 a = texel.rgb * color;
-    if (all(a == a)) s.albedo = saturate(a);
     const float3 meanTexel =
         material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, float(levels) - 1.0).rgb * color;
+    if (ground) {  // the texel over the map's mean: the ground's light and dark patches, roads and tracks, at its own level
+        const float3 detail = clamp(a / max(meanTexel, 0.02), 0.0, 3.0);
+        if (all(detail == detail)) s.albedo = saturate(terrain.rgb * detail);
+        return s;
+    }
+    if (all(a == a)) s.albedo = saturate(a);
     s.mean = all(meanTexel == meanTexel) ? saturate(meanTexel) : s.albedo;
     return s;
 }
@@ -485,7 +497,9 @@ float3 sky_seen(float3 hp, float3 n) {
 // and below a half the two shadings blend by it, rather than switch at a cell's edge.
 float3 mirror_shade(Surface s, float3 hp, float cached, float3 cacheL) {
     const float3 direct = sun_at(hp, s.n);
-    const float3 fromCache = s.known ? surface_radiance(s, max(direct, PI * cacheL / max(s.mean, 0.02))) : cacheL;
+    // (not known: the cache's light, times the terrain's detail where it has its baked colour map: albedo over mean)
+    const float3 fromCache = s.known ? surface_radiance(s, max(direct, PI * cacheL / max(s.mean, 0.02)))
+                                     : cacheL * (s.albedo / max(s.mean, 0.02));
     if (cached >= 0.5) return fromCache;
     const float3 own = surface_radiance(s, direct + sky_seen(hp, s.n));
     return cached > 0.0 ? lerp(own, fromCache, cached * 2.0) : own;
@@ -758,7 +772,7 @@ float hit_mean(uint instance, uint geometry) {
     const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + geometry * 8);
     if (head.y >= kMaterialSlots || geo.y >= kMaterialEntries) return gi.z;
     const uint4 mat = materials[head.y * kMaterialEntries + geo.y];
-    if ((mat.x & 0x80000000u) == 0u) return dot(terrain.rgb, lw);
+    if ((mat.x & 0x80000000u) == 0u || (mat.x & 0x20000000u) != 0u) return dot(terrain.rgb, lw);
     const uint tex = mat.x & 0xFFFFu;
     if (tex == 0u || tex > kMaterialTextures || head.x == 0xFFFFFFFFu) return gi.z;
     const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));

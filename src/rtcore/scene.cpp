@@ -46,7 +46,9 @@ float finite_or(float v, float fallback, float lo, float hi) {
 void pack_material(const MaterialEntry& e, bool texture_ok, uint32_t out[4]) {
     const bool tex = texture_ok && e.texture < kMaxTextures;
     const bool emitter = (e.flags & kMaterialEmitter) != 0;
-    out[0] = 0x80000000u | (emitter ? 0x40000000u : 0u) | (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
+    // OpenRFG64: bit 29 the terrain's baked colour map (kMaterialTerrain)
+    out[0] = 0x80000000u | (emitter ? 0x40000000u : 0u) | ((e.flags & kMaterialTerrain) ? 0x20000000u : 0u) |
+             (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
     float tu = finite_or(e.tiling[0], 1.0f, -4096.0f, 4096.0f), tv = finite_or(e.tiling[1], 1.0f, -4096.0f, 4096.0f);
     if (tu == 0.0f) tu = 1.0f;
     if (tv == 0.0f) tv = 1.0f;

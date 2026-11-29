@@ -551,6 +551,7 @@ void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint
                     e.texture = comb;
                     e.tiling[0] = e.tiling[1] = 1.0f;
                     e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                    e.flags = rfgrt_scene::kMaterialTerrain;  // its detail over GI.TerrainAlbedo (scene_ring.h)
                 }
                 ++g_terrain_materials;
             }
