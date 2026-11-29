@@ -29,6 +29,9 @@ static const float kDustRoofAll = 0.8;   // and from which all of it
 static const float kDustNear = 25.0;     // metres from the camera (view depth) within which all of it
 static const float kDustFar = 40.0;      // and from which none
 static const float kDustMost = 0.25;     // the most of the light the dust takes along a line of sight
+// OpenRFG (VOM): the emitters' light the fog scatters, over the irradiance they give a white surface facing them: an even
+// scattering's 1/(4 pi) over a matt surface's 1/pi
+static const float kFogLocalLight = 0.25;
 
 // grid g of fog_vis (0: the light, 1: the near-roof share: fog_common.hlsli)
 float4 vis_grid(uint3 id, uint3 n, uint g) {
@@ -55,6 +58,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         phase = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
     }
     float before = 1.0, s = 0.0;
+    float3 local = 0.0;  // OpenRFG (VOM): the emitters' light scattered toward the camera so far, the game's units
     float dustT = 1.0;
     float2 dust = 0.0;  // its light from the sun, from the sky
     for (uint k = 0; k < n.z; ++k) {
@@ -62,6 +66,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float2 v = vis_at(uint3(id.xy, k), n);
         const float m = fog_light(v.x, v.y, dir);
         s += m * max(before - t, 0.0);
+        local += vis_grid(uint3(id.xy, k), n, 2).rgb * (kFogLocalLight * max(before - t, 0.0));
         before = t;
         const float z0 = k == 0 ? 0.0 : slice_depth(float(k));
         if (probe.z > 0.0 && z0 < kDustFar && dustT > 1.0 - kDustMost) {
@@ -75,5 +80,6 @@ void main(uint3 id : SV_DispatchThreadID) {
             dustT *= 1.0 - taken;
         }
         fog_ratio[uint3(id.xy, k)] = float4(1.0 - t > 1e-5 ? saturate(s / (1.0 - t)) : m, dust, dustT);
+        fog_ratio[uint3(id.xy, k + n.z)] = float4(local, 0.0);  // OpenRFG (VOM)
     }
 }

@@ -22,6 +22,7 @@
 // fog_integrate.hlsl); a rock arch or an overhang high above is not one. The sky ray is traced in two pieces for it (up
 // to kRoof, then on only if that missed): the sky's visibility as before.
 #include "fog_common.hlsli"
+#include "emitters.hlsli"  // OpenRFG (VOM): the emitters' light in the fog (b2, as the GI's)
 Texture3D<float4> fog_prev : register(t3);
 RWTexture3D<float4> fog_out : register(u0);
 
@@ -64,6 +65,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (any(id >= n)) return;
     float4 hist = 0.0;
     float histRoof = 0.0;  // OpenRFG64: its near-roof share (fog_vis's second grid)
+    float3 histLocal = 0.0;  // OpenRFG (VOM): the emitters' light it scatters (the third grid)
     if (fog3.z != 0.0) {  // the froxel's centre in the previous frame's grid
         const float3 pc = cam_origin.xyz + view_ray_uv((float2(id.xy) + 0.5) / float2(n.xy)) * slice_depth(float(id.z) + 0.5);
         const float4 c = pc.x * reproject[0] + pc.y * reproject[1] + pc.z * reproject[2] + reproject[3];
@@ -74,6 +76,7 @@ void main(uint3 id : SV_DispatchThreadID) {
                 const float s = tc.z * float(n.z);
                 hist = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 0)), 0);
                 histRoof = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 1)), 0).x;
+                histLocal = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 2)), 0).rgb;
             }
         }
     }
@@ -94,6 +97,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float behind = walls ? saturate(1.0 - hist.w / kSeen) : 1.0;
     float2 all = 0.0, front = 0.0;  // the sun's and the sky's visibility summed: over all the points, over those in front
     float roofAll = 0.0, roofFront = 0.0;  // OpenRFG64: the sky rays that met something within kRoof, the same way
+    float3 localAll = 0.0, localFront = 0.0;  // OpenRFG (VOM): the emitters' light scattered toward the camera
     uint nfront = 0;
     for (uint r = 0; r < k; ++r) {
         const uint i = shadow.w * kRaysAtMost + r;
@@ -111,11 +115,15 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 up = cosine_dir(float3(0, 1, 0), fixed_unit(h5 + i * kR2.x), fixed_unit(h6 + i * kR2.y));
         const float roof = open_toward(p, up, 0.0, kRoof) ? 0.0 : 1.0;
         v.y = roof == 0.0 && open_toward(p, up, kRoof, kSkyRay) ? 1.0 : 0.0;
+        // OpenRFG (VOM): the emitters' light at the point (one picked, a shadow ray), toward the camera
+        const float3 local = emitter_light_air(p, normalize(cam_origin.xyz - p), fog2.x, hash(h0 ^ (i * 0x27D4EB2Fu) ^ 0x165667B1u));
         all += v;
         roofAll += roof;
+        localAll += local;
         if (seen) {
             front += v;
             roofFront += roof;
+            localFront += local;
             ++nfront;
         }
     }
@@ -127,4 +135,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float b = nfront ? a : a * behind;
     fog_out[id] = float4(lerp(hist.xy, v, b), samples, walls ? lerp(hist.w, float(nfront) / float(k), a) : 1.0);
     fog_out[uint3(id.xy, id.z + n.z)] = float4(lerp(histRoof, nfront ? roofFront / float(nfront) : roofAll / float(k), b), 0.0, 0.0, 0.0);
+    // OpenRFG (VOM): the emitters' light, averaged over the frames as the rest (it follows a moving flame as the sun's
+    // shadows do: Fog.History)
+    const float3 lv = nfront ? localFront / float(nfront) : localAll / float(k);
+    fog_out[uint3(id.xy, id.z + 2u * n.z)] = float4(max(lerp(histLocal, lv, b), 0.0), 0.0);
 }

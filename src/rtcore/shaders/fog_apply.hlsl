@@ -32,15 +32,18 @@ float4 fog_to(float3 v, float2 uv, uint3 n) {
     const float t = fog_transmittance(v);
     float s;
     float4 f;
+    float3 local = 0.0;  // OpenRFG (VOM): the emitters' light the fog scatters toward the camera (fog_integrate.hlsl)
     if (z <= fog2.z) {
-        f = fog_ratio.SampleLevel(linear_clamp, float3(uv, (depth_slice(z) - 0.5) / float(n.z)), 0);
+        f = fog_ratio.SampleLevel(linear_clamp, float3(uv, ratio_depth_tc(depth_slice(z) - 0.5, n.z, 0)), 0);
+        local = fog_ratio.SampleLevel(linear_clamp, float3(uv, ratio_depth_tc(depth_slice(z) - 0.5, n.z, 1)), 0).rgb;
         s = f.x * (1.0 - t);
     } else {
         const float tf = fog_transmittance(v * (fog2.z / z));
-        f = fog_ratio.SampleLevel(linear_clamp, float3(uv, 1.0 - 0.5 / float(n.z)), 0);
+        f = fog_ratio.SampleLevel(linear_clamp, float3(uv, ratio_depth_tc(float(n.z) - 0.5, n.z, 0)), 0);
+        local = fog_ratio.SampleLevel(linear_clamp, float3(uv, ratio_depth_tc(float(n.z) - 0.5, n.z, 1)), 0).rgb;
         s = f.x * (1.0 - tf) + max(tf - t, 0.0);
     }
-    float3 rgb = fog_color.rgb * max(s, 0.0);
+    float3 rgb = fog_color.rgb * max(s, 0.0) + max(local, 0.0);
     float dustT = 1.0;
     if (probe.z > 0.0) {  // OpenRFG64: the indoor dust
         rgb += dust_tint() * (max(f.y, 0.0) * sun_color.rgb + max(f.z, 0.0) * ambient.rgb);
@@ -74,7 +77,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         // OpenRFG64: the sky and the landmarks (drawn before the lit passes, with the game's own fog, which stays): only
         // the indoor dust in front of them, all of it along the column (fog_integrate ends it by kDustFar), so that the
         // light shafts carry on over the sky seen through an opening
-        const float4 f = fog_ratio.SampleLevel(linear_clamp, float3(uv, 1.0 - 0.5 / float(n.z)), 0);
+        const float4 f = fog_ratio.SampleLevel(linear_clamp, float3(uv, ratio_depth_tc(float(n.z) - 0.5, n.z, 0)), 0);
         const float3 rgb = dust_tint() * (max(f.y, 0.0) * sun_color.rgb + max(f.z, 0.0) * ambient.rgb);
         fog_out[id.xy] = float4(rgb, max(saturate(f.w), 1e-4));
     } else {

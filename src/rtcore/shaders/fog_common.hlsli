@@ -18,11 +18,16 @@ SamplerState linear_clamp : register(s0);
 // x, y: froxels across the screen; z: slices in depth
 uint3 froxel_count() { return uint3(uint(fog3.x), uint(fog3.y), uint(fog2.w)); }
 
-// OpenRFG64: fog_vis holds two grids, one after the other in depth (2 n slices): the froxels' light (grid 0), then the
-// share of their sky rays that met something within kRoof (grid 1: the indoor dust's gate). The texture coordinate in
-// depth for slice coordinate s (0 to n) of grid g, kept within the grid's own texel centres so that filtering never
-// reads the other one (as the clamp sampler at the ends).
-float vis_depth_tc(float s, uint n, uint g) { return (clamp(s, 0.5, float(n) - 0.5) + float(g * n)) / float(2 * n); }
+// OpenRFG64: fog_vis holds grids one after the other in depth (kVisGrids n slices): the froxels' light (grid 0), then
+// the share of their sky rays that met something within kRoof (grid 1: the indoor dust's gate), OpenRFG (VOM) then the
+// emitters' light they scatter toward the camera (grid 2, rgb: emitters.hlsli emitter_light_air). The texture
+// coordinate in depth for slice coordinate s (0 to n) of grid g, kept within the grid's own texel centres so that
+// filtering never reads another (as the clamp sampler at the ends).
+static const uint kVisGrids = 3;
+float vis_depth_tc(float s, uint n, uint g) { return (clamp(s, 0.5, float(n) - 0.5) + float(g * n)) / float(kVisGrids * n); }
+// OpenRFG (VOM): fog_ratio's two grids: the light ratio and the dust (grid 0), then the emitters' light scattered
+// toward the camera up to each slice's far end (grid 1, rgb, in the game's units: fog_integrate.hlsl)
+float ratio_depth_tc(float s, uint n, uint g) { return (clamp(s, 0.5, float(n) - 0.5) + float(g * n)) / float(2 * n); }
 
 // The view depth at slice coordinate s (0: the grid's near end fog2.y, slices fog2.w: its far end fog2.z), exponential:
 // each slice as much deeper as the one before.

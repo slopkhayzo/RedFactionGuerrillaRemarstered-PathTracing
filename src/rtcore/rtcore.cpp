@@ -5,6 +5,7 @@
 #include <d3d12.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -1360,15 +1361,17 @@ int run(const RunParams& p) {
                             vd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
                             // OpenRFG64: fog_vis twice as deep: the froxels' light (slices 0..63), then their near-roof
                             // share (64..127: the indoor dust's gate, fog_inject.hlsl); the descriptor tables had no room
-                            // for a texture of its own
-                            vd.DepthOrArraySize = UINT16(2 * kFogSlices);
+                            // for a texture of its own. OpenRFG (VOM): three times, the emitters' light they scatter
+                            // (128..191: fog_common.hlsli kVisGrids)
+                            vd.DepthOrArraySize = UINT16(3 * kFogSlices);
                             for (auto& t : set.fog_vis)
                                 if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                              nullptr, IID_PPV_ARGS(&t))))
                                     return fail("the fog's froxels", hr);
-                            vd.DepthOrArraySize = UINT16(kFogSlices);
                             // OpenRFG64: RGBA16F, as the froxels (it was R16F): the ratio, then the indoor dust's light
-                            // from the sun and from the sky, and its transmittance (fog_integrate.hlsl)
+                            // from the sun and from the sky, and its transmittance (fog_integrate.hlsl). OpenRFG (VOM): twice
+                            // as deep, the emitters' light along the columns after (fog_common.hlsli ratio_depth_tc)
+                            vd.DepthOrArraySize = UINT16(2 * kFogSlices);
                             if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                          nullptr, IID_PPV_ARGS(&set.fog_ratio))))
                                 return fail("the fog's light", hr);
@@ -1465,12 +1468,12 @@ int run(const RunParams& p) {
                         D3D12_UNORDERED_ACCESS_VIEW_DESC visUav3{};
                         visUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         visUav3.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
-                        visUav3.Texture3D.WSize = 2 * kFogSlices;  // OpenRFG64: both grids (fog_vis is twice as deep)
+                        visUav3.Texture3D.WSize = 3 * kFogSlices;  // OpenRFG64: every grid (OpenRFG VOM: three)
                         D3D12_SHADER_RESOURCE_VIEW_DESC ratioSrv3 = visSrv3;
                         ratioSrv3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         D3D12_UNORDERED_ACCESS_VIEW_DESC ratioUav3 = visUav3;
                         ratioUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-                        ratioUav3.Texture3D.WSize = kFogSlices;
+                        ratioUav3.Texture3D.WSize = 2 * kFogSlices;  // OpenRFG (VOM): both grids
                         auto depths = [&](UINT t) {  // t0, t1, t4: depth; t2: the previous depth
                             for (UINT s = 0; s < 5; ++s)
                                 if (s != 3) dev->CreateShaderResourceView(s == 2 ? set.prev_depth : set.depth, &depthSrv, at(t + s));
@@ -2238,7 +2241,17 @@ int run(const RunParams& p) {
                             const uint32_t count = h && h->emitter_count <= rfgrt_frame::kMaxEmitters ? h->emitter_count : 0u;
                             uint32_t grey = 0u;  // OpenRFG64: GI.EmitterSaturation (gi_trace.hlsl emitter_head.y)
                             if (h) memcpy(&grey, &h->emitter_grey, sizeof(grey));
-                            const uint32_t head[4] = {count, grey, 0u, 0u};
+                            // OpenRFG (VOM): z, how much the emitters light the fog (emitters.hlsli emitter_light_air;
+                            // RFGRT_FOG_LOCALLIGHT, 1 as traced, 0 none)
+                            static const float fogLocal = [] {
+                                char v[32] = {};
+                                const DWORD n = GetEnvironmentVariableA("RFGRT_FOG_LOCALLIGHT", v, sizeof(v));
+                                const float f = n > 0 && n < sizeof(v) ? float(atof(v)) : 1.0f;
+                                return std::isfinite(f) && f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
+                            }();
+                            uint32_t fogLocalBits = 0u;
+                            memcpy(&fogLocalBits, &fogLocal, sizeof(fogLocalBits));
+                            const uint32_t head[4] = {count, grey, fogLocalBits, 0u};
                             memcpy(ec, head, sizeof(head));
                             if (count) memcpy(ec + 16, h->emitters, sizeof(rfgrt_frame::Emitter) * count);
                             // their textures (gi_trace.hlsl emitter_tex), after the 64 emitters' room
