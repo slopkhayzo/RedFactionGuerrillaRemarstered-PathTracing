@@ -524,8 +524,10 @@ bool write_mesh_materials(uint32_t mesh, const MaterialsWaiting& w, bool partial
 }
 // `terrain`: a height mesh's map. Its entries (the LOD materials) all get the subzone's baked colour map, which only
 // the far LODs' materials name; a map without one sends nothing (the core keeps GI.TerrainAlbedo there).
+// `plain`: no map (a stitch piece's generated skirt): every entry the terrain without a texture (GI.TerrainAlbedo and the
+// radiance cache's light), not the grey a mesh without materials gets, brighter than the ground beside it.
 void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent, bool skinned = false,
-                         bool terrain = false) {
+                         bool terrain = false, bool plain = false) {
     if (mesh < g_mesh_materials.size() && g_mesh_materials[mesh] == kMatDone) return;
     if (mesh >= (1u << 24)) return;
     if (mesh >= g_mesh_materials.size()) g_mesh_materials.resize(size_t(mesh) + 1024, kMatNew);
@@ -537,7 +539,16 @@ void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint
         w.since = g_glass_scene;
         const uint32_t* materials = nullptr;
         uint32_t num = 0;
-        if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
+        if (plain) {
+            w.entries.resize(rfgrt_scene::kMaxMaterialEntries);
+            for (auto& e : w.entries) {
+                e = rfgrt_scene::MaterialEntry{};
+                e.texture = textures::kNone;
+                e.tiling[0] = e.tiling[1] = 1.0f;
+                e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                e.flags = rfgrt_scene::kMaterialTerrain;
+            }
+        } else if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
             const uint32_t n = num < rfgrt_scene::kMaxMaterialEntries ? num : rfgrt_scene::kMaxMaterialEntries;
             w.entries.resize(n);
             uint32_t comb = textures::kNone;
@@ -942,7 +953,7 @@ void log_stats(Stats st) {
         LOG("instances: over the cap (%u): %.0f a scene left out for being farthest, beyond %.0f m on average, in %llu of %llu scenes",
             g_cap_logged, double(st.culled) / double(st.cut_frames), st.cut_m / double(st.cut_frames),
             static_cast<unsigned long long>(st.cut_frames), static_cast<unsigned long long>(st.snapshots));
-    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f; left out by class: %s; by the "
+    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts %.1f (the generated ones for reflections only); left out by class: %s; by the "
         "class of what they draw (not an rl_mesh): %s",
         double(st.vehicles) / f, double(st.skirts) / f, st.other_classes.describe(f).c_str(),
         st.other_renderables.describe(f).c_str());
@@ -1271,11 +1282,19 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
                 emit(terrain, mesh, 0, rfgrt_frame::kKindTerrain, pass, 0);
                 continue;
             }
-            // Terrain skirts: strips hanging under each terrain tile's edges to hide the cracks between levels of detail;
-            // hidden under the ground as the game draws them, but rays meet them where they stand out of it (thin lines
-            // of shadow across the slopes).
+            // Terrain skirts: a stitch piece's skirts (game_render_terrain_create_stitched_piece), the ground the game
+            // fills the terrain's holes beside the roads and the stitch pieces with; where they stand out of the slopes,
+            // rays met them as thin lines of shadow. OpenRFG64: the generated ones (no root mesh: the subzone's stitch
+            // mesh, drawn with the terrain's material) go to the reflection rays alone (kKindSkirt): without them the
+            // windows looked through those holes to the sky. Their mesh has no materials: lit as the terrain. A blend
+            // skirt is its root mesh instance's geometry again (that one is drawn as a mesh): left out.
             if (cls == g_class.skirt_instance) {
                 ++skirts;
+                if (!rfg::field<const uint8_t*>(inst, rfg::off::SkirtInstance_root)) {
+                    send_mesh_materials(mesh, nullptr, 0, 0, false, false, true);
+                    emit(world, mesh, rfg::field<uint32_t>(inst, rfg::off::MeshInstance_submeshIndex), rfgrt_frame::kKindSkirt,
+                         pass, 0);
+                }
                 continue;
             }
             if (cls == g_class.mesh_instance || cls == g_class.skin_instance) {

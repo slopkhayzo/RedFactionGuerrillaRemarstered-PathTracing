@@ -153,7 +153,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             r.TMin = 0.0;
             r.TMax = 2000.0;
             RayQuery<RAY_FLAG_NONE> g;
-            g.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, r);
+            // (0x08: the stitch pieces' skirts, the ground beside the roads: through the terrain's holes there the
+            // windows showed the sky, pale jagged strips along the roads; tlas.cpp)
+            g.TraceRayInline(scene, RAY_FLAG_NONE, 0x09, r);
             RT_PROCEED(g);
             float3 lr;
             // the reflection's footprint: a pixel's, from the camera to the glass and on (a mirror keeps the cone)

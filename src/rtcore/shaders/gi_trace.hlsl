@@ -47,7 +47,7 @@ void census(int2 px, float3 n, float3 origin, float3 e) {
 cbuffer Emitters : register(b2) {
     uint4 emitter_head;     // x: the count; y: asfloat, how far their light goes to grey (GI.EmitterSaturation)
     float4 emitter_data[128];
-    uint4 emitter_tex[16];  // each emitter's texture id + 1 (0: none), four to a row
+    uint4 emitter_tex[16];  // each emitter's texture id + 1 (0: none), four to a row; bit 31: its hue only
 };
 
 // How much emitter i may give the surface at p facing n (its light's luminance x cos / d^2, faded out toward its range):
@@ -112,10 +112,19 @@ float3 emitter_light(float3 p, float3 n, uint seed) {
     float3 e = cr.rgb * (total / max(l, 1e-6));
     // a glowing mesh's light in its texture's average colour (a screen's picture; its last mip), not its material's
     // plain colour; a texture the core has not got yet reads all zero: the colour alone then
-    const uint tex = emitter_tex[j >> 2u][j & 3u];
+    const uint texw = emitter_tex[j >> 2u][j & 3u];
+    const uint tex = texw & 0x7FFFFFFFu;
     if (tex != 0u && tex <= kMaterialTextures) {
         const float4 m = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, float2(0.5, 0.5), 16.0);
-        if (any(m != 0.0) && all(m == m)) e *= saturate(m.rgb);
+        if (any(m != 0.0) && all(m == m)) {
+            // OpenRFG64: a corona's (bit 31): the texture's hue at the light's luminance (its own colour is white: its
+            // light came through white beside the blue of the welder's sparks)
+            const float ml = dot(saturate(m.rgb), float3(0.2126, 0.7152, 0.0722));
+            if ((texw & 0x80000000u) != 0u)
+                e *= ml > 1e-4 ? min(saturate(m.rgb) / ml, 8.0) : 1.0;
+            else
+                e *= saturate(m.rgb);
+        }
     }
     // OpenRFG64: toward grey at the same luminance (a blue screen or corona turned the whole room blue)
     e = lerp(e, dot(e, float3(0.2126, 0.7152, 0.0722)), saturate(asfloat(emitter_head.y)));

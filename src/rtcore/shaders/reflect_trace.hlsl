@@ -63,7 +63,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     ray.TMin = 0.0;
     ray.TMax = gi.y;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
+    // (0x08: the stitch pieces' skirts, the ground beside the roads, which only reflections meet: tlas.cpp)
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x09, ray);
     Panes panes = panes_none();
     RT_PROCEED_PANES(q, panes, kDiffuseSpread);
     float3 env;

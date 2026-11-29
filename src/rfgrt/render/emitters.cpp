@@ -13,6 +13,7 @@
 #include "core/config.h"
 #include "core/log.h"
 #include "core/session.h"
+#include "mirror/textures.h"
 
 namespace emitters {
 namespace {
@@ -32,6 +33,7 @@ struct Pushed {
     float color[3];
     float radius;
     float range;
+    int bitmap = -1;  // OpenRFG64: a corona's texture (its hue tints the light: gi_trace.hlsl), -1 none
 };
 std::mutex g_mutex;
 std::unordered_map<const void*, Pushed> g_pushed;  // by the game's object: the last push of each this frame
@@ -135,10 +137,11 @@ void write(rfgrt_frame::SlotHeader* h, const float offset[3], const float camera
         rfgrt_frame::Emitter e;
         float score;
         int what;  // -1 pushed by the game (particles, coronas), else the glowing mesh's index (mesh_info)
+        int bitmap;  // a pushed one's texture (a corona's), -1 none
     };
     static std::vector<Cand> cands;
     cands.clear();
-    int what = -1;
+    int what = -1, bitmap = -1;
     auto consider = [&](const rfgrt_frame::Emitter& e) {
         const float dx = e.position[0] - camera[0], dy = e.position[1] - camera[1], dz = e.position[2] - camera[2];
         const float d2 = dx * dx + dy * dy + dz * dz;
@@ -146,7 +149,7 @@ void write(rfgrt_frame::SlotHeader* h, const float offset[3], const float camera
         if (d2 > reach * reach) return;
         const float l = luminance(e.color);
         if (!(l > 1e-4f) || !std::isfinite(l)) return;
-        cands.push_back(Cand{e, l / std::max(d2, 1.0f), what});
+        cands.push_back(Cand{e, l / std::max(d2, 1.0f), what, bitmap});
     };
     for (const auto& [key, held] : g_held) {
         rfgrt_frame::Emitter e{};
@@ -157,8 +160,10 @@ void write(rfgrt_frame::SlotHeader* h, const float offset[3], const float camera
         }
         e.radius = std::max({held.p.radius, 0.05f, g_min_radius});
         e.range = std::max(held.p.range, e.radius * 2.0f);
+        bitmap = held.p.bitmap;
         consider(e);
     }
+    bitmap = -1;
     g_mesh_total += meshes.size();
     for (size_t i = 0; i < meshes.size(); ++i) {
         rfgrt_frame::Emitter& e = meshes[i];
@@ -176,6 +181,11 @@ void write(rfgrt_frame::SlotHeader* h, const float offset[3], const float camera
         // a glowing mesh's diffuse map (id + 1) tints its light in the core; particles and coronas have their colour
         const uint32_t t = cands[i].what >= 0 ? mesh_info[size_t(cands[i].what)].first : 0xFFFFFFFFu;
         h->emitter_texture[i] = t < 0xFFFFu ? t + 1u : 0u;
+        // OpenRFG64: a corona's texture, its hue alone (bit 31: frame_scene.h emitter_texture)
+        if (cands[i].what == -1 && cands[i].bitmap != -1) {
+            const uint32_t c = textures::id_of(uint32_t(cands[i].bitmap));
+            h->emitter_texture[i] = c < 0xFFFFu ? (c + 1u) | 0x80000000u : 0u;
+        }
     }
     h->emitter_count = uint32_t(take);
     h->emitters_dropped = uint32_t(cands.size() - take);
@@ -226,8 +236,17 @@ void report(bool) {
 }  // namespace emitters
 
 // OpenRFG64: the game's renderer (src/backends/rt/rt_backend.cpp openrfg_rt_add_emitter) pushes what it draws that glows.
+extern "C" __declspec(dllexport) void rfgrt_add_emitter_textured(const float* position, const float* color, float radius,
+                                                                 float range, const void* key, int bitmap);
+
 extern "C" __declspec(dllexport) void rfgrt_add_emitter(const float* position, const float* color, float radius, float range,
                                                         const void* key) {
+    rfgrt_add_emitter_textured(position, color, radius, range, key, -1);
+}
+
+// OpenRFG64: the same with the texture it is drawn with (a corona's bitmap handle: its hue tints the light), -1 none.
+extern "C" __declspec(dllexport) void rfgrt_add_emitter_textured(const float* position, const float* color, float radius,
+                                                                 float range, const void* key, int bitmap) {
     using namespace emitters;
     if (!g_on || !position || !color || !active::on()) return;
     if (!std::isfinite(position[0] + position[1] + position[2] + color[0] + color[1] + color[2] + radius + range)) return;
@@ -237,6 +256,7 @@ extern "C" __declspec(dllexport) void rfgrt_add_emitter(const float* position, c
     for (int k = 0; k < 3; ++k) p.color[k] = std::max(color[k], 0.0f);
     p.radius = radius;
     p.range = range;
+    p.bitmap = bitmap;
     std::lock_guard<std::mutex> lock(g_mutex);
     if (g_pushed.size() < 4096) g_pushed[key] = p;
     g_pushes.fetch_add(1, std::memory_order_relaxed);
