@@ -15,8 +15,9 @@
 // a mirror shows it (mirror_radiance; the drawn sky where it gets out), weighted by Schlick's Fresnel term
 // (Reflections.GlassReflectance at normal incidence) and the game's fog between the camera and the glass (with the
 // volumetric fog in front of the glass, fog4.z, not: the patched glass shader fogs the glass and its reflection alike):
-//   glass_refl (u7, the plugin's RGBA16F, the patched glass shader's t19): rgb that weighted radiance (the game's lit
-//     colour units), a the Fresnel term; 0 where there is no glass or no reflection
+//   glass_refl (u7; OpenRFG64: the core's own RGBA32F, which glass_filter.hlsl blurs into the plugin's, the patched
+//     glass shader's t19): rgb that weighted radiance (the game's lit colour units), a the Fresnel term and the
+//     reflected surface's distance (glass_refl_pack); 0 where there is no glass or no reflection
 // The frame's counters (u6) from uint 60: the pixels with glass in front, those of them mostly in the sun (for the log).
 
 #include "trace_common.hlsli"
@@ -165,7 +166,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             const float blur = glass.z > 0.0 ? saturate((hit0 ? g.CommittedRayT() : 2000.0) / glass.z) : 0.0;
             const float cone = kGlassBlur * blur;
             if (!hit0)
-                lr = sky_radiance(rd);
+                lr = sky_mirror(rd);  // OpenRFG64: the sky as drawn, sharp where on screen
             else
                 lr = mirror_radiance(o, rd, g.CommittedRayT(), g.CommittedInstanceID(), g.CommittedGeometryIndex(),
                                      g.CommittedPrimitiveIndex(), g.CommittedTriangleBarycentrics(), g.CommittedObjectToWorld3x4(),
@@ -175,7 +176,7 @@ void main(uint3 id : SV_DispatchThreadID) {
             // as the game's colours: the radiance times pi (its lit colour, the drawn sky's), the fog's share left (the
             // volumetric fog's in front of the glass: in the patched shader, with the glass's own colour)
             const float3 shown = PI * max(lr, 0.0) * (fog4.z > 0.0 ? 1.0 : fog_transmittance(hp - cam_origin.xyz));
-            if (all(shown == shown)) reflected = float4(fresnel * shown, fresnel);
+            if (all(shown == shown)) reflected = float4(fresnel * shown, glass_refl_pack(fresnel, hit0 ? g.CommittedRayT() : 2000.0));
         }
     }
     traced[px] = result;

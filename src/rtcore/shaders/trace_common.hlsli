@@ -171,8 +171,12 @@ float3 cosine_dir(float3 n, float u1, float u2) {
 // hit reprojected into that frame, where its depth agrees (otherwise the game did not see it there: false). The game's
 // colour is albedo times the irradiance in its units, so the radiance is that colour over pi (the sky's is the ambient
 // over pi): its sun, local lights, ambient (this GI: a bounce more each frame) and glow come with it.
-bool seen_radiance(float3 hp, out float3 L) {
+// OpenRFG64: with the depths' tolerance (`rel` of the distance, at least `least` m) and `edge`: 1 inside the screen, down
+// to 0 at its border over its last 5 % (for a mirror to fade from what the game drew to its own shading there, rather
+// than switch: what it reflected popped in and out as it crossed the screen's edge).
+bool seen_radiance_at(float3 hp, float rel, float least, out float3 L, out float edge) {
     L = 0;
+    edge = 0.0;
     if ((flags & 16) == 0) return false;
     const float4 c = hp.x * reproject[0] + hp.y * reproject[1] + hp.z * reproject[2] + reproject[3];
     if (c.w <= 1e-3) return false;
@@ -184,13 +188,44 @@ bool seen_radiance(float3 hp, out float3 L) {
     const float pd = prev_depth[q] / prev.z;
     if (reversed ? pd <= 0.0 : pd >= 1.0) return false;
     const float pz = prev.y / (pd - prev.x);
-    if (abs(pz - c.w) > max(c.w * 0.02, 0.1)) return false;
+    if (abs(pz - c.w) > max(c.w * rel, least)) return false;
+    const float2 border = min(pix, float2(size) - pix);
+    edge = saturate(min(border.x, border.y) / (0.05 * float(size.y)));
     // OpenRFG64: a pixel not finite (the game's colour around a focus change or a resize) is not seen: taken in, it went
     // on into the radiance cache, the GI's history and Ray Reconstruction's, tinting the light for good
     const float3 c3 = radiance[q].rgb;
     if (!all(isfinite(c3))) return false;
     L = clamp(c3, 0.0, 1024.0) / PI;
     return true;
+}
+
+bool seen_radiance(float3 hp, out float3 L) {
+    float edge;
+    return seen_radiance_at(hp, 0.02, 0.1, L, edge);
+}
+
+// OpenRFG64: the sky as a mirror shows it along dir (the game's units over pi): the sky the game drew there in the
+// previous frame where dir is on screen and that frame showed sky there (its clouds sharp), faded over the screen's last
+// 10 % into the drawn sky's map (sky_probe.hlsli sky_map, bilinear), both as the game drew them: a mirror shows the sky's
+// own colour, not GI.SkyDrawn's (its ambient's brightness or hue: a window showed a pale lilac sky under a purple one).
+// Without the drawn sky: the GI's (sky_radiance).
+float3 sky_mirror(float3 dir) {
+    const float4 mean = sky_value[kSkyTexels];
+    if (sky_probe.x == 0.0 || dir.y < 0.0 || mean.a == 0.0) return sky_radiance(dir);
+    const float3 mapped = sky_map(dir, mean.rgb);
+    if ((flags & 16) == 0) return mapped;
+    const float3 far = cam_origin.xyz + dir * 1.0e5;
+    const float4 c = far.x * reproject[0] + far.y * reproject[1] + far.z * reproject[2] + reproject[3];
+    if (c.w <= 1e-3) return mapped;
+    const float2 ndc = c.xy / c.w;
+    const float edge = saturate((1.0 - max(abs(ndc.x), abs(ndc.y))) / 0.1);
+    if (edge <= 0.0) return mapped;
+    const uint2 q = min(uint2(float2((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)), size - 1u);
+    const float pd = prev_depth[q] / prev.z;
+    if (!((flags & 2) != 0 ? pd <= 0.0 : pd >= 1.0)) return mapped;  // a surface there: not the sky
+    const float3 c3 = radiance[q].rgb;
+    if (!all(isfinite(c3))) return mapped;
+    return lerp(mapped, clamp(c3, 0.0, 1024.0) / PI, edge);
 }
 
 // The frame's particles that give light (GI.ScreenLight: the screens' particles; the core's tlas.h ScreenQuads), two a quad: its
@@ -446,11 +481,14 @@ float3 sky_seen(float3 hp, float3 n) {
 // Known: where the cache has it, the larger of the sun on it (sharp shadows) and the cell's light (its colour over the
 // material's mean albedo: the irradiance the game drew it with, the bounce and the sky as seen there); elsewhere the sun
 // and the sky it sees (sky_seen).
-float3 mirror_shade(Surface s, float3 hp, bool cached, float3 cacheL) {
-    if (!s.known && cached) return cacheL;
+// OpenRFG64: `cached` is the share of the cache's cells it has there (cache_radiance_smooth; 1 or 0 from cache_radiance),
+// and below a half the two shadings blend by it, rather than switch at a cell's edge.
+float3 mirror_shade(Surface s, float3 hp, float cached, float3 cacheL) {
     const float3 direct = sun_at(hp, s.n);
-    const float3 e = s.known && cached ? max(direct, PI * cacheL / max(s.mean, 0.02)) : direct + sky_seen(hp, s.n);
-    return surface_radiance(s, e);
+    const float3 fromCache = s.known ? surface_radiance(s, max(direct, PI * cacheL / max(s.mean, 0.02))) : cacheL;
+    if (cached >= 0.5) return fromCache;
+    const float3 own = surface_radiance(s, direct + sky_seen(hp, s.n));
+    return cached > 0.0 ? lerp(own, fromCache, cached * 2.0) : own;
 }
 
 // The radiance a mirror shows of the surface a ray from `origin` along `dir` hit at `t`: what the game drew there in the
@@ -461,11 +499,17 @@ float3 mirror_radiance(float3 origin, float3 dir, float t, uint instance, uint g
                        float3x4 to_world, float2 cone) {
     if (hit_translucent(instance, geometry))
         return pane_radiance(origin + dir * t, hit_surface(instance, geometry, primitive, bary, to_world, dir, cone.x + cone.y * t), t);
+    // OpenRFG64: what the game drew there within 4 % (its LODs and skinning differ from the rays' meshes: at 2 % the
+    // mirror switched between the two looks from pixel to pixel), faded into the mirror's own shading at the screen's edge
     float3 seen;
-    if (seen_radiance(origin + dir * t, seen)) return seen;
+    float edge;
+    const bool shown = seen_radiance_at(origin + dir * t, 0.04, 0.25, seen, edge);
+    if (shown && edge >= 1.0) return seen;
     const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, cone.x + cone.y * t);
-    const bool cached = cache_radiance(origin + dir * t, s.n, seen);
-    return mirror_shade(s, origin + dir * t + s.n * (0.02 + 0.002 * t), cached, seen);
+    float3 cacheL;
+    const float cached = cache_radiance_smooth(origin + dir * t, s.n, cacheL);
+    const float3 own = mirror_shade(s, origin + dir * t + s.n * (0.02 + 0.002 * t), cached, cacheL);
+    return shown ? lerp(own, seen, edge) : own;
 }
 
 // The footprint of the GI's and the glossy reflections' rays for the texture's level of detail: a wide cone (their lobes

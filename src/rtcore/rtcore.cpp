@@ -303,6 +303,7 @@ struct FrameSet {
     ID3D12Resource* glass_raw = nullptr;  // ours: its traced light before the filter (glass_light.hlsl, RGBA32F)
     ID3D12Resource* glass_prev = nullptr;  // ours: glass_raw as the previous frame left it (the history it reprojects)
     ID3D12Resource* glass_refl = nullptr;  // the plugin's: what the clear glass reflects (glass_light.hlsl; null: none)
+    ID3D12Resource* glass_refl_raw = nullptr;  // ours: that before glass_filter.hlsl's blur (RGBA32F)
     ID3D12Resource* glass_fog = nullptr;   // the plugin's: the fog in front of the clear glass (fog_apply.hlsl; null: none)
     ID3D12Resource* sun_tint = nullptr;    // the plugin's: the sun through clear glass (sun_tint.hlsl; null: none)
     ID3D12Resource* fog = nullptr;        // the plugin's: the volumetric fog in front of each pixel (null: none)
@@ -400,7 +401,7 @@ float halton(uint32_t i, uint32_t base) {
 //   200..205      its finalize pass:         rr_out SRV, depth SRV x4, irradiance UAV
 //   206..211      the glass's light:         as GI's trace (depth, the lit colour, previous depth), glass_prev (t3), depth,
 //                                            glass_raw UAV
-//   212..217      its filter:                depth SRV x3, glass_raw SRV (t3), depth SRV, the glass UAV
+//   212..217      its filter:                depth SRV x3, glass_raw SRV (t3), glass_refl_raw SRV (t4), the glass UAV
 //   218+6w..      the fog's froxels:         depth, depth, previous depth, fog_vis[1-w] SRV (t3), depth; fog_vis[w] UAV
 //   230+6w..      their integration:         depth, depth, previous depth, fog_vis[w] SRV (t3), depth; fog_ratio UAV
 //   242..247      the fog per pixel:         depth, depth, previous depth, fog_ratio SRV (t3), glass_raw SRV (t4: the
@@ -408,13 +409,14 @@ float halton(uint32_t i, uint32_t base) {
 //   248           what the clear glass reflects: its UAV (u7)
 //   249           the sun through clear glass: its UAV (u7, sun_tint.hlsl)
 //   250           the fog in front of the clear glass: its UAV (u7, fog_apply.hlsl; a null view without it)
+//   251           what the clear glass reflects before its blur: glass_refl_raw's UAV (u7, glass_light.hlsl)
 //   251..         the materials' textures (scene.h, kMaxTextures: t0.. in space2), null until each arrives
 constexpr UINT kTableCompare = 0, kTableTrace = 3, kTableTemporal = 6, kTableFilter = 16, kGeoPages = 24, kMaxGeoPages = 64,
                kTableGiTrace = 88, kTableGiTemporal = 94, kTableGiFilter = 106, kTableLights = 118, kTableReflTrace = 135,
                kTableReflTemporal = 141, kTableReflFilter = 153, kTableGiAtrous = 165, kTableRrGuides = 195,
                kTableRrFinalize = 200, kTableGlass = 206, kTableGlassFilter = 212, kTableFogInject = 218,
                kTableFogIntegrate = 230, kTableFogApply = 242, kTableGlassRefl = 248, kTableSunTint = 249, kTableGlassFog = 250,
-               kTableTextures = 251,
+               kTableGlassReflRaw = 251, kTableTextures = 252,
                kDescriptors = kTableTextures + rfgrt_scene::kMaxTextures;
 
 // The game's projection (rl_camera::m_projection_transform): row-vector (P23 = 1, P32 at [14]) or column-vector
@@ -1088,6 +1090,7 @@ int run(const RunParams& p) {
                 release(set.glass_raw);
                 release(set.glass_prev);
                 release(set.glass_refl);
+                release(set.glass_refl_raw);
                 release(set.glass_fog);
                 release(set.sun_tint);
                 release(set.fog);
@@ -1199,6 +1202,9 @@ int run(const RunParams& p) {
                                                                          D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
                                                                          IID_PPV_ARGS(&set.glass_prev))))
                                 return fail("the glass's history texture", hr);
+                            if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                                         nullptr, IID_PPV_ARGS(&set.glass_refl_raw))))
+                                return fail("the glass reflection's texture", hr);
                             td.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         }
                         if (rrOn) {  // Ray Reconstruction's guides and output
@@ -1308,9 +1314,11 @@ int run(const RunParams& p) {
                         const D3D12_SHADER_RESOURCE_VIEW_DESC rawSrv = srv_of(DXGI_FORMAT_R32G32B32A32_FLOAT);
                         dev->CreateShaderResourceView(set.glass_prev, &rawSrv, at(kTableGlass + 3));  // the history, t3
                         dev->CreateUnorderedAccessView(set.glass_raw, nullptr, &rawUav, at(kTableGlass + 5));
-                        for (UINT s = 0; s < 5; ++s)
-                            if (s != 3) dev->CreateShaderResourceView(set.depth, &depthSrv, at(kTableGlassFilter + s));
+                        for (UINT s = 0; s < 3; ++s) dev->CreateShaderResourceView(set.depth, &depthSrv, at(kTableGlassFilter + s));
                         dev->CreateShaderResourceView(set.glass_raw, &rawSrv, at(kTableGlassFilter + 3));
+                        // what the glass reflects, before the filter's blur: glass_light's u7, the filter's t4
+                        dev->CreateShaderResourceView(set.glass_refl_raw, &rawSrv, at(kTableGlassFilter + 4));
+                        dev->CreateUnorderedAccessView(set.glass_refl_raw, nullptr, &rawUav, at(kTableGlassReflRaw));
                         dev->CreateUnorderedAccessView(set.glass, nullptr, &giUav, at(kTableGlassFilter + 5));
                         // what the clear glass reflects (a null view without it: the pass's writes go nowhere)
                         dev->CreateUnorderedAccessView(set.glass_refl, nullptr, &giUav, at(kTableGlassRefl));
@@ -2142,18 +2150,25 @@ int run(const RunParams& p) {
                                 transition(set.glass_prev, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
                             cl->ResourceBarrier(2, h2);
                             cl->SetPipelineState(glassPso);
+                            // OpenRFG64: glass_light writes what the glass reflects into glass_refl_raw, the filter blurs it into
+                            // the plugin's texture (the patched glass shader's t19)
                             cl->SetComputeRootDescriptorTable(0, table(kTableGlass));
-                            cl->SetComputeRootDescriptorTable(12, table(kTableGlassRefl));
+                            cl->SetComputeRootDescriptorTable(12, table(kTableGlassReflRaw));
                             cl->Dispatch(gx, gy, 1);
-                            const D3D12_RESOURCE_BARRIER g1 = transition(set.glass_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                                                                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                            cl->ResourceBarrier(1, &g1);
+                            const D3D12_RESOURCE_BARRIER g1[2] = {
+                                transition(set.glass_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
+                                transition(set.glass_refl_raw, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                           D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)};
+                            cl->ResourceBarrier(2, g1);
                             cl->SetPipelineState(glassFilterPso);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGlassFilter));
+                            cl->SetComputeRootDescriptorTable(12, table(kTableGlassRefl));
                             cl->Dispatch(gx, gy, 1);
-                            const D3D12_RESOURCE_BARRIER g2 = transition(set.glass_raw, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                                                                         D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-                            cl->ResourceBarrier(1, &g2);
+                            const D3D12_RESOURCE_BARRIER g2[2] = {
+                                transition(set.glass_raw, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                                transition(set.glass_refl_raw, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS)};
+                            cl->ResourceBarrier(2, g2);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
                         }
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 11));
@@ -2783,6 +2798,7 @@ int run(const RunParams& p) {
     release(set.glass_raw);
     release(set.glass_prev);
     release(set.glass_refl);
+    release(set.glass_refl_raw);
     release(set.glass_fog);
     release(set.sun_tint);
     release(sunTintPso);

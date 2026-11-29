@@ -34,14 +34,35 @@ uint sky_texel(float3 d) {
     return t.y * kSkyRes + t.x;
 }
 
+// OpenRFG64: the map along dir, bilinear between its four nearest texels (those known; the mean where none is): read
+// at a single texel, a window's mirror showed the sky as flat triangles (the octahedral map's cells, ~6 degrees).
+// The upper hemisphere is the map's inner diamond: no seams to wrap there.
+float3 sky_map(float3 dir, float3 fallback) {
+    const float2 g = sky_oct(dir) * float(kSkyRes) - 0.5;
+    const float2 f = g - floor(g);
+    const int2 c0 = int2(floor(g));
+    float3 sum = 0.0;
+    float wsum = 0.0;
+    [unroll] for (uint i = 0; i < 4u; ++i) {
+        const int2 o = int2(i & 1u, i >> 1);
+        const uint2 c = uint2(clamp(c0 + o, int2(0, 0), int2(kSkyRes - 1u, kSkyRes - 1u)));
+        const float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y);
+        const float4 v = sky_value[c.y * kSkyRes + c.x];
+        if (w > 0.0 && asuint(v.a) != 0u) {
+            sum += v.rgb * w;
+            wsum += w;
+        }
+    }
+    return wsum > 1e-4 ? sum / wsum : fallback;
+}
+
 // The sky's radiance along dir (the game's units over pi): the game's ambient model (`model`, its value straight up
 // being `model_up`) toward the drawn sky, by sky_probe.z (GI.SkyDrawn, above), where some sky has been seen.
 float3 sky_drawn(float3 dir, float3 model, float3 model_up) {
     if (sky_probe.x == 0.0 || dir.y < 0.0 || sky_probe.z <= 0.0) return model;
     const float4 mean = sky_value[kSkyTexels];
     if (mean.a == 0.0) return model;
-    float4 v = sky_value[sky_texel(dir)];
-    const float3 drawn = asuint(v.a) != 0u ? v.rgb : mean.rgb;
+    const float3 drawn = sky_map(dir, mean.rgb);
     const float3 lw = float3(0.2126, 0.7152, 0.0722);
     const float scale = dot(model_up, lw) / max(dot(mean.rgb, lw), 1e-6);  // the drawn sky at the game's brightness
     const float3 tinted = drawn * scale;
