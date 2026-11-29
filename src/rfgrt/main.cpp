@@ -3,6 +3,7 @@
 // for a 64-bit rfg.exe. See research/docs.
 #include <windows.h>
 
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -155,6 +156,11 @@ void init() {
     link.fog_filter = cfg.fog_filter;
     link.fog_walls = cfg.fog_walls;
     link.fog_glass = cfg.fog_glass;
+    {  // OpenRFG64 Fog.IndoorDust: the share of the light taken over 10 m, as an extinction per metre
+        const double share = cfg.fog_indoor_dust < 0.0 ? 0.0 : cfg.fog_indoor_dust > 0.9 ? 0.9 : cfg.fog_indoor_dust;
+        link.fog_dust = float(-std::log(1.0 - share) / 10.0);
+        link.fog_dust_light = float(cfg.fog_indoor_dust_light < 0.0 ? 0.0 : cfg.fog_indoor_dust_light > 10.0 ? 10.0 : cfg.fog_indoor_dust_light);
+    }
     link.gi_sky_drawn = float(cfg.gi_sky_drawn < 0.0 ? 0.0 : cfg.gi_sky_drawn > 2.0 ? 2.0 : cfg.gi_sky_drawn);
     link.refl_enabled = cfg.refl_enabled && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
     link.refl_length = float(cfg.refl_length > 1.0 ? cfg.refl_length : 1.0);

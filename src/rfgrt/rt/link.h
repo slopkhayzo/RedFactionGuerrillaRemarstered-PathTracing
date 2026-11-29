@@ -67,6 +67,8 @@ struct Options {
     int fog_rays = 1;          // Fog.Rays
     bool fog_filter = true;    // Fog.Filter
     bool fog_walls = true;     // Fog.Walls
+    float fog_dust = 0.0f;        // OpenRFG64 Fog.IndoorDust: the indoor dust's extinction per metre (0: none)
+    float fog_dust_light = 1.0f;  // OpenRFG64 Fog.IndoorDustLight
     bool fog_glass = true;     // Fog.Glass: the fog in front of the glass, a texture the core writes, the glass shader reads at t21
     float gi_sky_drawn = 1.0f;  // the drawn sky for rays that get out (GI.SkyDrawn)
     int light_masks = 0;      // shadow masks of dynamic lights (0: none)

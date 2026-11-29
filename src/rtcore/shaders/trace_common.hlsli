@@ -54,7 +54,8 @@ cbuffer Frame : register(b0) {
                           // frames each froxel's light is averaged over (Fog.History)
     float4 glass;         // the clear glass's reflections (glass_light.hlsl): x its reflectance at normal incidence
                           // (Reflections.GlassReflectance), y 1 when they are on (Reflections.Glass)
-    float4 probe;         // xy: where the probe aims (probe.hlsl), fractions of the screen (Test.ProbePixel)
+    float4 probe;         // xy: where the probe aims (probe.hlsl), fractions of the screen (Test.ProbePixel); OpenRFG64:
+                          // z the indoor dust's extinction per metre (Fog.IndoorDust), w its brightness (fog_integrate)
     float4 terrain;       // rgb: the albedo of a surface whose material is not known, the terrain (GI.TerrainAlbedo); w:
                           // GI.Clamp (ray_clamp)
     float4 upscale;       // DLSS (dlss.h): xy the GI's render size (0: the frame's), zw the sample's offset from each of its

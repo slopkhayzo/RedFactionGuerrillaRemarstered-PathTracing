@@ -410,7 +410,8 @@ struct GiConstants {
     float fog2[4];       // x: the scattering's anisotropy (Fog.Anisotropy); y, z: the grid's near and far depth; w: slices
     float fog3[4];       // x, y: froxels across the screen; z: 1 when the previous frame's grid is there; w: frames averaged
     float glass[4];      // the clear glass's reflections: x its reflectance at normal incidence; y 1 when they are on
-    float probe[4];      // xy: where the probe aims, fractions of the screen (Test.ProbePixel)
+    float probe[4];      // xy: where the probe aims, fractions of the screen (Test.ProbePixel); OpenRFG64: z the indoor
+                         // dust's extinction per metre (Fog.IndoorDust, 0 none), w its brightness (Fog.IndoorDustLight)
     float terrain[4];    // rgb: the albedo of a surface whose material is not known, the terrain (GI.TerrainAlbedo); w:
                          // GI.Clamp
     // DLSS (dlss.h) upscaling: xy the render size the GI's rays and Ray Reconstruction's guides run at (0: the frame's),
@@ -835,6 +836,10 @@ int run(const RunParams& p) {
                              "glass's depth, the patched glass shader's t21, over the glass and what it reflects in place of the "
                              "game's fog");
                 if (b->fog_density != 1.0f) logf("fog: its density %g times the game's (Test.FogDensity)", b->fog_density);
+                if (b->fog_dust > 0.0f)
+                    logf("fog: indoor dust (Fog.IndoorDust) %.1f%% of the light taken over 10 m where the sky is hidden, "
+                         "lit by the sun (light shafts) and the sky, brightness %g (Fog.IndoorDustLight)",
+                         (1.0 - std::exp(-10.0 * double(b->fog_dust))) * 100.0, b->fog_dust_light);
                 }
             }
             // The world radiance cache: made with the GI root signature whatever GI.Cache says (its root UAVs are then
@@ -1330,7 +1335,8 @@ int run(const RunParams& p) {
                                 if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                              nullptr, IID_PPV_ARGS(&t))))
                                     return fail("the fog's froxels", hr);
-                            vd.Format = DXGI_FORMAT_R16_FLOAT;
+                            // OpenRFG64: RGBA16F, as the froxels (it was R16F): the ratio, then the indoor dust's light
+                            // from the sun and from the sky, and its transmittance (fog_integrate.hlsl)
                             if (FAILED(hr = dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &vd, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                                          nullptr, IID_PPV_ARGS(&set.fog_ratio))))
                                 return fail("the fog's light", hr);
@@ -1425,9 +1431,9 @@ int run(const RunParams& p) {
                         visUav3.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
                         visUav3.Texture3D.WSize = kFogSlices;
                         D3D12_SHADER_RESOURCE_VIEW_DESC ratioSrv3 = visSrv3;
-                        ratioSrv3.Format = DXGI_FORMAT_R16_FLOAT;
+                        ratioSrv3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         D3D12_UNORDERED_ACCESS_VIEW_DESC ratioUav3 = visUav3;
-                        ratioUav3.Format = DXGI_FORMAT_R16_FLOAT;
+                        ratioUav3.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
                         auto depths = [&](UINT t) {  // t0, t1, t4: depth; t2: the previous depth
                             for (UINT s = 0; s < 5; ++s)
                                 if (s != 3) dev->CreateShaderResourceView(s == 2 ? set.prev_depth : set.depth, &depthSrv, at(t + s));
@@ -2102,6 +2108,9 @@ int run(const RunParams& p) {
                         }
                         g.probe[0] = b->probe_x > 0.0f && b->probe_x < 1.0f ? b->probe_x : 0.5f;
                         g.probe[1] = b->probe_y > 0.0f && b->probe_y < 1.0f ? b->probe_y : 0.5f;
+                        // OpenRFG64: the indoor dust (fog_integrate.hlsl), with the volumetric fog only
+                        g.probe[2] = fogSet && b->fog_dust > 0.0f ? b->fog_dust : 0.0f;
+                        g.probe[3] = b->fog_dust_light;
                         g.glass[1] = set.glass_refl && b->refl_glass ? 1.0f : 0.0f;
                         if (fogSet) {  // its grid
                             memcpy(g.fog_color, h->fog_color, sizeof(float) * 3);
@@ -2291,7 +2300,8 @@ int run(const RunParams& p) {
                             // none, so the texture never holds an older frame's.
                             const D3D12_RESOURCE_STATES uav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                                                         srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-                            const bool lit = g.fog[0] > 0.0f;
+                            // OpenRFG64: or the indoor dust (the game's fog is often 0: the dust alone then)
+                            const bool lit = g.fog[0] > 0.0f || g.probe[2] > 0.0f;
                             if (lit) {
                                 const D3D12_RESOURCE_BARRIER f0 = transition(set.fog_vis[1 - fogOut], uav, srv);
                                 cl->ResourceBarrier(1, &f0);

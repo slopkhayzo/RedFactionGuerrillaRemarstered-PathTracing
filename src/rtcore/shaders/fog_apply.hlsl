@@ -9,9 +9,19 @@
 // (glass_light.hlsl, glass_raw's alpha at t4), into glass_fog (u7, the plugin's), which the patched glass shader reads
 // at t21 and puts over the glass and what it reflects in place of the game's fog (patch/glass.h); 0 where no glass. The
 // game drew that glass with its own fog: none within its start (Fog.Near), no shade, tinted by the glass's colour.
+// OpenRFG64: plus the indoor dust (fog_integrate.hlsl, probe.z): its light from the sun and the sky (gba's g, b) in
+// the sun's colour and the sky's (the game's ambient), tinted by the fog's colour, and its transmittance with the fog's.
 #include "fog_common.hlsli"
 #include "glass_common.hlsli"
-Texture3D<float> fog_ratio : register(t3);
+Texture3D<float4> fog_ratio : register(t3);
+
+// The dust's colour: the fog's hue (each sector's: Parker's red, Dust's grey), its brightest channel 1, over the share of
+// the light it scatters (a dust's albedo; brightness probe.w, Fog.IndoorDustLight)
+static const float kDustAlbedo = 0.25;
+float3 dust_tint() {
+    const float m = max(max(fog_color.r, fog_color.g), fog_color.b);
+    return (m > 1e-4 ? fog_color.rgb / m : float3(1.0, 0.8, 0.6)) * (kDustAlbedo * probe.w);
+}
 Texture2D<float4> glass_raw : register(t4);
 RWTexture2D<float4> fog_out : register(u0);
 RWTexture2D<float4> glass_fog : register(u7);
@@ -22,13 +32,22 @@ float4 fog_to(float3 v, float2 uv, uint3 n) {
     const float z = dot(v, cam_forward.xyz);
     const float t = fog_transmittance(v);
     float s;
+    float4 f;
     if (z <= fog2.z) {
-        s = fog_ratio.SampleLevel(linear_clamp, float3(uv, (depth_slice(z) - 0.5) / float(n.z)), 0) * (1.0 - t);
+        f = fog_ratio.SampleLevel(linear_clamp, float3(uv, (depth_slice(z) - 0.5) / float(n.z)), 0);
+        s = f.x * (1.0 - t);
     } else {
         const float tf = fog_transmittance(v * (fog2.z / z));
-        s = fog_ratio.SampleLevel(linear_clamp, float3(uv, 1.0 - 0.5 / float(n.z)), 0) * (1.0 - tf) + max(tf - t, 0.0);
+        f = fog_ratio.SampleLevel(linear_clamp, float3(uv, 1.0 - 0.5 / float(n.z)), 0);
+        s = f.x * (1.0 - tf) + max(tf - t, 0.0);
     }
-    return float4(fog_color.rgb * max(s, 0.0), max(t, 1e-4));
+    float3 rgb = fog_color.rgb * max(s, 0.0);
+    float dustT = 1.0;
+    if (probe.z > 0.0) {  // OpenRFG64: the indoor dust
+        rgb += dust_tint() * (max(f.y, 0.0) * sun_color.rgb + max(f.z, 0.0) * ambient.rgb);
+        dustT = saturate(f.w);
+    }
+    return float4(rgb, max(t * dustT, 1e-4));
 }
 
 [numthreads(8, 8, 1)]

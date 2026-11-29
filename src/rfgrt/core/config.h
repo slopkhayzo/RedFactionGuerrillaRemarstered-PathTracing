@@ -138,6 +138,10 @@ struct Config {
     bool fog_walls = true;         // the froxels' points behind the scene's surfaces left out of their light (a froxel
                                    // across a wall no longer brings the lit fog beyond it into a dark room)
     bool fog_glass = true;         // the plain glass fogged by it at its own depth (patch/glass.h); 0: the game's fog on it
+    // OpenRFG64: dust in the air where the sky is hidden (indoors, under roofs), lit by the sun through the windows and
+    // the grates (light shafts) and dimly by the sky: the share of the light it takes over 10 m (0: none, at most 0.9)
+    double fog_indoor_dust = 0.15;
+    double fog_indoor_dust_light = 1.0;  // how bright that dust shines in the light that reaches it (0 to 10)
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)
