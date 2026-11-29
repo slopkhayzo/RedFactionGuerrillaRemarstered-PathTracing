@@ -888,6 +888,16 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
         s.broken = true;
         return false;
     }
+    // OpenRFG64 speed: frame generation wanted but unable to run here at all (no DLSS-G on this GPU, no Streamline: the
+    // reason stays for the process), and ours not asked for itself (FrameGeneration.Presenter): our path only copied
+    // the game's frame and presented it again (1.2-1.4 ms of the render thread a frame). The game's chain presents, as
+    // with frame generation off.
+    if (!s.presenter_only && *framegen::unavailable()) {
+        LOG("presenter: frame generation cannot run (%s): the game's swap chain presents", framegen::unavailable());
+        release_ours();
+        s.broken = true;
+        return false;
+    }
     // OpenRFG64: a GPU reset (a hang anywhere on the adapter: the driver resets it) removes our device. Its fences then
     // read as done and its Present fails quietly, so our window stayed over the game's showing the last frame while the
     // game ran on under it (a "freeze"). Ours hidden and dropped; the game's own chain, which survives, presents.
