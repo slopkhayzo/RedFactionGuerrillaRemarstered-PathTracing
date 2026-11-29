@@ -17,6 +17,9 @@ namespace gi {
 
 bool install(const Config& cfg);
 bool enabled();
+// OpenRFG64: whether the core's fog was bound for lit passes since the last call (about the last frame) with Fog.SkyHaze,
+// which fogs the sky and the landmarks itself (fog_apply.hlsl): the game's own sky haze then stays off.
+bool sky_hazed();
 // rl_scene_renderer::render's start: the renderer and the scene of the frame.
 void on_render(uint8_t* renderer, uint8_t* scene);
 // The seam (render thread, before the scene thread's lit passes): this frame's irradiance texture.

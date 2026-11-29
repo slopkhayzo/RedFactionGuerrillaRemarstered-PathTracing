@@ -189,6 +189,14 @@ void __fastcall d_set_shadow_states(RFG_THIS(void*, self), void* params, uint8_t
 
 bool enabled() { return g_on; }
 
+bool sky_hazed() {
+    static uint64_t last = 0;
+    const uint64_t now = g_fog_bound.load();
+    const bool bound = now != last;
+    last = now;
+    return bound && g_fog && g_cfg.fog_sky_haze;
+}
+
 bool install(const Config& cfg) {
     g_cfg = cfg;
     // path tracing's alone: with Host.Enabled=0 (STANDARD, the display menu's RENDERER row) the game as it ships

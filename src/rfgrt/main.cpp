@@ -343,6 +343,10 @@ extern "C" __declspec(dllexport) void rfgrt_screen_quads(const rfgrt_screen_quad
 // of its own while path tracing. From InitializeASI on.
 extern "C" __declspec(dllexport) int rfgrt_screen_quads_on() { return screen_quads::enabled() ? 1 : 0; }
 
+// For a game that hazes its sky and landmarks itself (OpenRFG64's rl_scene_renderer.cpp, [graphics] sky_haze): nonzero
+// when the core's fog (Fog.SkyHaze) did that over about the last frame. Call once a frame.
+extern "C" __declspec(dllexport) int rfgrt_sky_hazed() { return gi::sky_hazed() ? 1 : 0; }
+
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
