@@ -107,6 +107,13 @@ struct State {
     ComPtr<ID3D12Fence> fence12;
     ComPtr<ID3D11Fence> fence11;
     UINT64 fence_value = 0;
+    // OpenRFG64: the copies' "ready" (Direct3D 11 signals, our queue waits) on a fence of its own: on the one fence above
+    // with one counter, Direct3D 11 signalling the next frame's ready before our queue signalled this frame's done set the
+    // fence back (2k+3, then 2k+2): a shared fence's value going down, waits that never ended, GPU resets as the game came
+    // back to the foreground (its chain's present mode changing slowed our queue). Each fence now has one signaller.
+    ComPtr<ID3D12Fence> ready12;
+    ComPtr<ID3D11Fence> ready11;
+    UINT64 ready_value = 0;
     ComPtr<ID3D12CommandAllocator> allocators[kBuffers];
     UINT64 allocator_done[kBuffers] = {};  // the fence value once Direct3D 12 finished the slot's list
     ComPtr<ID3D12GraphicsCommandList> list;
@@ -394,6 +401,13 @@ bool set_up(IDXGISwapChain* game) {
     if (SUCCEEDED(hr)) {
         hr = s.d3d11_5->OpenSharedFence(fence_handle, IID_PPV_ARGS(&s.fence11));
         CloseHandle(fence_handle);
+    }
+    HANDLE ready_handle = nullptr;
+    if (SUCCEEDED(hr)) hr = s.d3d12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&s.ready12));
+    if (SUCCEEDED(hr)) hr = s.d3d12->CreateSharedHandle(s.ready12.Get(), nullptr, GENERIC_ALL, nullptr, &ready_handle);
+    if (SUCCEEDED(hr)) {
+        hr = s.d3d11_5->OpenSharedFence(ready_handle, IID_PPV_ARGS(&s.ready11));
+        CloseHandle(ready_handle);
     }
     // Our queue made through Streamline's device proxy (it sees the queue the chain presents on), the chain through its
     // factory proxy (ensure_ours).
@@ -916,8 +930,8 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
     if (s.allocator_done[slot]) s.immediate4->Wait(s.fence11.Get(), s.allocator_done[slot]);
     s.immediate->CopyResource(s.frame11[slot].Get(), back_buffer.Get());
     back_buffer.Reset();  // the game resizes its chain only without references to its buffers
-    const UINT64 ready = ++s.fence_value;
-    s.immediate4->Signal(s.fence11.Get(), ready);
+    const UINT64 ready = ++s.ready_value;
+    s.immediate4->Signal(s.ready11.Get(), ready);
     s.immediate->Flush();
     // Direct3D 12: into our current back buffer, after the copy.
     if (!wait_for(s.allocator_done[slot])) {
@@ -975,7 +989,7 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
         ++s.stats.failed;
         return false;
     }
-    s.queue->Wait(s.fence12.Get(), ready);
+    s.queue->Wait(s.ready12.Get(), ready);
     ID3D12CommandList* lists[] = {list};
     s.queue->ExecuteCommandLists(1, lists);
     const UINT64 done = ++s.fence_value;
