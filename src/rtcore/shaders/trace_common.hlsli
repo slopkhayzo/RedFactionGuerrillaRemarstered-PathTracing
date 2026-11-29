@@ -750,26 +750,15 @@ float shade_bounce_scale(float mean) {
     return gi2.w > mean ? min(gi2.w / max(mean, 1e-3), 32.0) : 1.0;
 }
 
-// The mean albedo's luminance of what a ray hit, as hit_surface gives it (s.mean), without the triangle: its material's
-// texture's last mip times its colour, the terrain's GI.TerrainAlbedo, gi.z without a material or a texture.
-float hit_mean(uint instance, uint geometry) {
-    const float3 lw = float3(0.2126, 0.7152, 0.0722);
-    const uint4 g = instances[instance];
-    const uint page = g.x & 0xFFu;
-    if (page >= 64u) return gi.z;
-    const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
-    const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + geometry * 8);
-    if (head.y >= kMaterialSlots || geo.y >= kMaterialEntries) return gi.z;
-    const uint4 mat = materials[head.y * kMaterialEntries + geo.y];
-    if ((mat.x & 0x80000000u) == 0u || (mat.x & 0x20000000u) != 0u) return dot(terrain.rgb, lw);
-    const uint tex = mat.x & 0xFFFFu;
-    if (tex == 0u || tex > kMaterialTextures || head.x == 0xFFFFFFFFu) return gi.z;
-    const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));
-    uint w, h, levels;
-    material_textures[NonUniformResourceIndex(tex - 1u)].GetDimensions(0, w, h, levels);
-    const float3 m = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, float2(0.5, 0.5),
-                                                                                      float(levels) - 1.0).rgb * color;
-    return all(m == m) ? dot(saturate(m), lw) : gi.z;
+// OpenRFG64: the most of its light a bounce may pass on (the hit's albedo there times the scale, times GI.Bounce): the
+// bounces feed back through the next frames without end (one more a frame: the game's colour and the radiance cache hold
+// the last ones), and the floors above, set by the texture's MEAN, gave a texel brighter than that mean (or a dark
+// texture's glow) a round trip above 1: bright spots growing while watched, up to GI.Clamp. At most kBounceGainMost, the
+// light is under 1% of itself after kMaxBounces of them (0.01^(1/12)): 12 bounces at most in effect.
+static const float kMaxBounces = 12.0;
+static const float kBounceGainMost = 0.681;
+float bounce_gain_most(float3 albedo) {
+    return kBounceGainMost / max(dot(albedo, float3(0.2126, 0.7152, 0.0722)) * max(gi2.x, 1e-3), 1e-4);
 }
 
 // OpenRFG64: the reflections' lobe exponent of the material a ray hit (its Specular_Power x Reflections.GlossScale,
@@ -789,10 +778,12 @@ float material_gloss(uint instance, uint geometry, float fallback) {
 
 // The scale for a hit the game drew (or the radiance cache holds): its material first (no ray when both floors give it
 // the same, as for a material bright enough), then whether the sun reaches it (without a sun, everything is in shade).
-float bounce_scale(float3 hp, float3 dir, float t, uint instance, uint geometry) {
-    if (gi2.z <= 0.0 && gi2.w <= 0.0) return 1.0;
-    const float mean = hit_mean(instance, geometry);
-    const float sunlit = sun_bounce_scale(mean), shaded = shade_bounce_scale(mean);
+// OpenRFG64: and never past bounce_gain_most for the texel hit (s: hit_surface's).
+float bounce_scale(float3 hp, float3 dir, float t, Surface s) {
+    const float most = bounce_gain_most(s.albedo);
+    if (gi2.z <= 0.0 && gi2.w <= 0.0) return min(1.0, most);
+    const float mean = dot(s.mean, float3(0.2126, 0.7152, 0.0722));
+    const float sunlit = min(sun_bounce_scale(mean), most), shaded = min(shade_bounce_scale(mean), most);
     if (sunlit == shaded) return sunlit;
     // (under a cloud's shadow the drawn colour is in shade already: the scale goes the same way)
     return sun.w != 0.0 && lit_toward(hp - dir * (0.02 + 0.002 * t), normalize(sun.xyz)) ? lerp(shaded, sunlit, cloud_vis(hp))
@@ -803,16 +794,18 @@ float3 shade_hit(float3 origin, float3 dir, float t, uint instance, uint geometr
                  uint seed) {
     if (hit_translucent(instance, geometry))
         return pane_radiance(origin + dir * t, hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t), t);
+    // (OpenRFG64: its albedo first, for the bounce's cap)
+    const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t);
     float3 seen;
     if (seen_radiance(origin + dir * t, seen))
-        return seen * bounce_scale(origin + dir * t, dir, t, instance, geometry);
+        return seen * bounce_scale(origin + dir * t, dir, t, s);
     const float3 nh = hit_normal(instance, geometry, primitive, to_world, dir);
     if (cache_radiance(origin + dir * t, nh, seen))  // seen before, out of view now
-        return seen * bounce_scale(origin + dir * t, dir, t, instance, geometry);
-    const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t);
+        return seen * bounce_scale(origin + dir * t, dir, t, s);
     const float3 hp = origin + dir * t + s.n * (0.02 + 0.002 * t);
     const float mean = dot(s.mean, float3(0.2126, 0.7152, 0.0722));
-    float3 e = sun_at(hp, s.n) * sun_bounce_scale(mean);  // the sun's light (0 in shade), then the rest of it in shade's
+    const float most = bounce_gain_most(s.albedo);
+    float3 e = sun_at(hp, s.n) * min(sun_bounce_scale(mean), most);  // the sun's light (0 in shade), then the rest of it in shade's
     float3 rest;
     const uint s1 = hash(seed), s2 = hash(s1 + 0x9E3779B9u);
     const float3 d = cosine_dir(s.n, unit(s1), unit(s2));
@@ -830,5 +823,5 @@ float3 shade_hit(float3 origin, float3 dir, float t, uint instance, uint geometr
         rest = PI * shade_hit2(hp, d, q.CommittedRayT(), q.CommittedInstanceID(), q.CommittedGeometryIndex(),
                                q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), q.CommittedObjectToWorld3x4(),
                                hash(s2 ^ 0x27D4EB2Fu));
-    return surface_radiance(s, e + rest * shade_bounce_scale(mean));
+    return surface_radiance(s, e + rest * min(shade_bounce_scale(mean), most));
 }
