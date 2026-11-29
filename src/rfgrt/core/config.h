@@ -41,6 +41,7 @@ struct Config {
     int shadow_rays = 2;          // rays per pixel and frame toward the sun, spread over its disk
     double shadow_sun_angle = 0.5;  // the sun's angular radius in degrees: the softness of penumbrae
     int shadow_filter_radius = 2;   // the spatial filter's radius in pixels (2: 5x5)
+    double shadow_terminator_skip = 0.5;  // OpenRFG (VOM) Shadows.TerminatorSkip (m; 0: off)
     int shadow_history = 12;        // frames the temporal accumulation averages at most (1: none)
     double shadow_specular = 0.0;   // the sun's specular a surface in full shadow keeps where the core traced it (the game's
                                     // shaders keep 0.05: its highlights then shine in the dark of path-traced interiors;

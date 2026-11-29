@@ -1988,6 +1988,7 @@ int run(const RunParams& p) {
                     c.shadow[3] = uint32_t(next);
                     c.range[1] = b->ao_radius;                                   // ambient occlusion: the rays' length
                     c.range[2] = float(b->ao_rays > 0 ? b->ao_rays : 0);         // and how many a pixel (0: none)
+                    c.range[3] = b->shadow_terminator_skip > 0.0f ? b->shadow_terminator_skip : 0.0f;  // OpenRFG (VOM)
                     // The reprojection into the previous frame answered: its camera, and the render offset's change since
                     // (a point p of this frame's render space is p + offset - previous offset in that frame's).
                     {
