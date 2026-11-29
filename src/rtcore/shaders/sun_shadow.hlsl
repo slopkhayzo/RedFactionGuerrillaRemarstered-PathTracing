@@ -7,10 +7,15 @@
 // (2026-11-13: 87.5% agreement with the game's cascades that way, 35% the other).
 
 #define RT_INSTANCE_TABLE instances  // (rt_query.hlsli: which glass geometries are translucent)
+// OpenRFG64: shadows through alpha-tested materials' holes (fences, grates), where the core bound the materials
+// (flags & 128; materials.hlsli rtq_solid_at)
+#define RTQ_SOLID(q) ((flags & 128u) == 0u || rtq_solid_at(q.CandidateInstanceID(), q.CandidateGeometryIndex(), \
+                                                            q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 #include "rt_query.hlsli"
 RaytracingAccelerationStructure scene : register(t0);
 Texture2D<float> depth : register(t1);
 StructuredBuffer<uint4> instances : register(t3);  // the TLAS's instance table (trace_common.hlsli): x bits 8-31
+#include "materials.hlsli"  // OpenRFG64: t0-t63 space1, t7, space2, s1 (rtcore.cpp compareRs)
 RWTexture2D<unorm float2> visibility : register(u0);
 
 cbuffer Frame : register(b0) {
@@ -23,7 +28,7 @@ cbuffer Frame : register(b0) {
     float4 sun;        // xyz: toward the sun (rl_light::m_light_direction); w: 1 when there is a sun
     uint2 size;
     float tolerance;
-    uint flags;        // 2: reversed depth
+    uint flags;        // 2: reversed depth; 32 frosted glass; 128 the materials bound (alpha-tested shadows)
     uint4 shadow;      // x: rays per pixel, y: tan of the sun's angular radius (as float bits), z: filter radius, w: frame
 };
 

@@ -46,6 +46,7 @@ public:
         uint32_t sample_beyond[3] = {}, sample_blas[3] = {};
         double nearest_sum = 0;  // distance from the camera to the nearest instance origin, summed over frames
         uint64_t screen_frames = 0;  // frames with the particles that give light in the TLAS
+        uint64_t alpha_instances = 0;  // OpenRFG64: made non-opaque for an alpha-tested material (summed over frames)
     } stats;
     void set_camera(const float origin[3]) {
         camera_[0] = origin[0];

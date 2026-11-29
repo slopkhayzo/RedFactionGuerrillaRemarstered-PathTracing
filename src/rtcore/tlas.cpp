@@ -191,6 +191,16 @@ uint32_t Tlas::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
                 ++stats.glass_partial;
             }
         }
+        // OpenRFG64: an alpha-tested material (fences, grates: kMaterialAlphaTest) makes the instance non-opaque too, so
+        // the rays test its texture's alpha (materials.hlsli rtq_solid_at); its glass bits stay as they are (0 without)
+        if (d.Flags & D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_OPAQUE) {
+            const uint32_t alpha_entries = scene.mesh_alpha(s.mesh_id);
+            uint32_t alpha_geometries = 0;
+            if (alpha_entries && scene.material_geometries(s.mesh_id, s.submesh, alpha_entries, &alpha_geometries)) {
+                d.Flags = D3D12_RAYTRACING_INSTANCE_FLAG_TRIANGLE_CULL_DISABLE | D3D12_RAYTRACING_INSTANCE_FLAG_FORCE_NON_OPAQUE;
+                ++stats.alpha_instances;
+            }
+        }
         d.AccelerationStructure = blas;
         const float dx = d.Transform[0][3] - camera_[0], dy = d.Transform[1][3] - camera_[1], dz = d.Transform[2][3] - camera_[2];
         const float d2 = dx * dx + dy * dy + dz * dz;

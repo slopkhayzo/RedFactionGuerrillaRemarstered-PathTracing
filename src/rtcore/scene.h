@@ -50,6 +50,11 @@ public:
         *translucent = it->second.second;
         return true;
     }
+    // OpenRFG64: a mesh's alpha-tested material map entries with a texture (bit i entry i; 0: none)
+    uint32_t mesh_alpha(uint32_t mesh_id) const {
+        auto it = mesh_alpha_.find(mesh_id);
+        return it == mesh_alpha_.end() ? 0u : it->second;
+    }
     // The plugin sent the mesh's materials (kMeshMaterials)
     bool has_materials(uint32_t mesh_id) const { return mesh_materials_.count(mesh_id) != 0; }
     // The material map entry a submesh's BLAS geometry draws (0xFFFFFFFF: none such)
@@ -151,6 +156,7 @@ private:
     void logf(const char* fmt, ...);
 
     std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> mesh_glass_;  // kMeshMaterials: clear, translucent
+    std::unordered_map<uint32_t, uint32_t> mesh_alpha_;  // OpenRFG64: alpha-tested entries (mesh_alpha)
 
     // Materials: each mesh's packed entries as the plugin sent them (kept by mesh id whether or not the mesh is here yet),
     // the slots (free list; a freed slot waits for the frames that may read it), the buffer and its upload space.

@@ -54,7 +54,7 @@ void pack_material(const MaterialEntry& e, bool texture_ok, uint32_t out[4]) {
         gloss = code < 1.0f ? 1u : code > 255.0f ? 255u : uint32_t(code);
     }
     out[0] = 0x80000000u | (emitter ? 0x40000000u : 0u) | ((e.flags & kMaterialTerrain) ? 0x20000000u : 0u) |
-             (gloss << 16) | (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
+             ((e.flags & kMaterialAlphaTest) ? 0x10000000u : 0u) | (gloss << 16) | (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
     float tu = finite_or(e.tiling[0], 1.0f, -4096.0f, 4096.0f), tv = finite_or(e.tiling[1], 1.0f, -4096.0f, 4096.0f);
     if (tu == 0.0f) tu = 1.0f;
     if (tv == 0.0f) tv = 1.0f;
@@ -505,6 +505,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
 
 void Scene::remove_mesh(uint32_t id) {
     mesh_glass_.erase(id);
+    mesh_alpha_.erase(id);
     mesh_materials_.erase(id);
     auto it = meshes_.find(id);
     if (it == meshes_.end()) {
@@ -785,12 +786,18 @@ void Scene::set_materials(const MeshMaterials& mm) {
     const auto* in = reinterpret_cast<const MaterialEntry*>(reinterpret_cast<const uint8_t*>(&mm) + sizeof(MeshMaterials));
     std::vector<uint32_t>& packed = mesh_materials_[mm.mesh_id];
     packed.assign(size_t(count) * 4, 0u);
+    uint32_t alpha = 0;  // OpenRFG64: the alpha-tested entries with a texture (tlas.cpp: their instances non-opaque)
     for (uint32_t i = 0; i < count; ++i) {
         const bool ok = in[i].texture < kMaxTextures && texture_ok_[in[i].texture];
+        if (ok && (in[i].flags & kMaterialAlphaTest) && i < 32) alpha |= 1u << i;
         pack_material(in[i], ok, packed.data() + size_t(i) * 4);
         ++mstats_.entries;
         if (ok) ++mstats_.textured_entries;
     }
+    if (alpha)
+        mesh_alpha_[mm.mesh_id] = alpha;
+    else
+        mesh_alpha_.erase(mm.mesh_id);
     auto it = meshes_.find(mm.mesh_id);
     if (it != meshes_.end() && it->second.material_slot != 0xFFFFFFFFu) fill_slot(it->second.material_slot, mm.mesh_id);
 }

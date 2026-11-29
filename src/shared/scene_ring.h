@@ -108,6 +108,10 @@ constexpr uint32_t kMaterialArea = 2u;
 // GI.TerrainAlbedo and the radiance cache's light (trace_common.hlsli hit_surface), not a material's colour: lit as a
 // material under the full sun, the ground in mirrors came out far brighter than the game draws it
 constexpr uint32_t kMaterialTerrain = 4u;
+// OpenRFG64: an alpha-tested material (rl_material_data::mat_flags 0x02 without 0x10, as rl_renderer.cpp sets the alpha
+// test; not transparent): rays pass where its diffuse map's alpha is under 128/255 (materials.hlsli rtq_solid_at), so
+// fences and grates cast their holes' shadows
+constexpr uint32_t kMaterialAlphaTest = 8u;
 
 // A material's texture for the rays (mirror/textures.cpp): a copy of the game's, its mips from at most 256 texels down,
 // shared with the core (an NT handle duplicated into its process: the core closes it), for the core's table at `id`

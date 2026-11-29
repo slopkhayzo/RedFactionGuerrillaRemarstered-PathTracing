@@ -9,6 +9,12 @@
 // instance's glass geometries are translucent: bits 8-31 of its instance table entry's x (tlas.cpp), where the pass has
 // the table (RT_INSTANCE_TABLE, its name); without it, all of an instance with bit 23 are.
 static const float kTranslucentOpacity = 0.7;
+// OpenRFG64: whether a candidate that is not glass stops the ray. An instance is also non-opaque when it draws an
+// alpha-tested material (tlas.cpp); its candidates pass through the texture's holes where the pass reads the materials
+// (materials.hlsli rtq_solid_at: the includer defines RTQ_SOLID before including this), and stop the ray elsewhere.
+#ifndef RTQ_SOLID
+#define RTQ_SOLID(q) true
+#endif
 // Translucent candidates nearer to each other than this along a ray are one pane: a pane's two faces, its triangles'
 // shared edges, a triangle reported twice.
 static const float kPaneThickness = 0.25;
@@ -52,7 +58,7 @@ uint rtq_hash(uint x) {  // lowbias32
             const uint rtq_c = q.CandidateInstanceContributionToHitGroupIndex();                                  \
             const uint rtq_g = q.CandidateGeometryIndex();                                                        \
             if (rtq_g >= 23u || !((rtq_c >> rtq_g) & 1u)) {                                                       \
-                q.CommitNonOpaqueTriangleHit();                                                                   \
+                if (RTQ_SOLID(q)) q.CommitNonOpaqueTriangleHit();                                                 \
             } else if (RTQ_TRANSLUCENT(q, rtq_c, rtq_g)) {                                                        \
                 const float rtq_d = q.CandidateTriangleRayT();                                                    \
                 if (RTQ_FROSTED) {                                                                                \
@@ -91,7 +97,7 @@ uint rtq_hash(uint x) {  // lowbias32
         const uint rtq_c = q.CandidateInstanceContributionToHitGroupIndex();                                      \
         const uint rtq_g = q.CandidateGeometryIndex();                                                            \
         if (rtq_g >= 23u || !((rtq_c >> rtq_g) & 1u)) {                                                           \
-            q.CommitNonOpaqueTriangleHit();                                                                       \
+            if (RTQ_SOLID(q)) q.CommitNonOpaqueTriangleHit();                                                     \
         } else if (RTQ_TRANSLUCENT(q, rtq_c, rtq_g)) {                                                            \
             RTQ_TRANSLUCENT_STEP(q)                                                                               \
         }                                                                                                         \

@@ -262,6 +262,9 @@ std::atomic<uint64_t> g_screen_materials{0};
 // 0.1..128: rl_material_data_render.cpp) times this, clamped to kGlossMin..kGlossMax (MaterialEntry.gloss); 0: every
 // material Reflections.Gloss. Below kGlossMin the lobe is too wide for one ray a pixel (noise the filter cannot hide).
 std::atomic<float> g_gloss_scale{0.0f};
+// OpenRFG64: rl_material_data::mat_flags (rl_material_defines.h: shader handle, name checksum, then the flags)
+constexpr uint32_t kMatDataFlags = 0x08;
+std::atomic<uint64_t> g_alpha_test_materials{0};  // materials read that are alpha-tested (kMaterialAlphaTest)
 constexpr float kGlossMin = 8.0f, kGlossMax = 1024.0f;
 // What the materials read carry (the log line in log_stats): Specular_Power by bucket (<1, 1-4, 4-8, 8-16, 16-32, 32-64,
 // 64-128, 128 and over), how many have none, and how many bind a Specular_Map or a Gloss_Map.
@@ -387,7 +390,9 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
             for (float hi = g_spec_power_max.load(); sp > hi && !g_spec_power_max.compare_exchange_weak(hi, sp);) {}
             const float scale = g_gloss_scale.load();
             if (scale > 0.0f && sp > 0.0f) {
-                const float e = sp * scale;
+                // the game clamps it to 0.1..128 when it loads the material (rl_material_data_render.cpp); the raw
+                // constant goes up to 2500 (rfgrt.log), which made lamps mirror-sharp in a few materials
+                const float e = (sp < 128.0f ? sp : 128.0f) * scale;
                 out->gloss = e < kGlossMin ? kGlossMin : e > kGlossMax ? kGlossMax : e;
             }
         } else {
@@ -408,6 +413,12 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
         // OpenRFG64: an emitter's light, from its own map when it has no Diffuse_Map (the first of kEmitterMaps it has)
         const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
         if (d) *shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
+        // OpenRFG64: alpha-tested (kMaterialAlphaTest): rl_material_data::mat_flags (+0x08) 0x02, the alpha test unless
+        // 0x10 (rl_renderer.cpp), and not transparent (0x01: glass keeps its own way through)
+        if (d && (*reinterpret_cast<const uint32_t*>(d + kMatDataFlags) & 0x13u) == 0x02u) {
+            out->flags |= rfgrt_scene::kMaterialAlphaTest;
+            g_alpha_test_materials.fetch_add(1);
+        }
         // OpenRFG64: no Diffuse_Map by name (the roads' rl_terrain_road_layer2/3/4 bind theirs by stage): the last
         // texture named as a diffuse map (..._d.tga): a road material's layers are the terrain's (stages 4..) then the
         // road's own, last (the first, the terrain's base sand, made the road a pale band in mirrors)
@@ -773,10 +784,11 @@ void log_stats() {
             buckets += std::string(i ? ", " : "") + names[i] + " " + std::to_string(g_spec_power_buckets[i].load());
         const float lo = g_spec_power_min.load(), hi = g_spec_power_max.load();
         LOG("textures: materials' Specular_Power (Reflections.GlossScale %.3f: lobe = power x scale, %.0f..%.0f): {%s}, "
-            "min %.2f max %.2f, none %llu; with a Specular_Map %llu, a Gloss_Map %llu",
+            "min %.2f max %.2f, none %llu; with a Specular_Map %llu, a Gloss_Map %llu; alpha-tested (shadows through "
+            "their holes) %llu",
             g_gloss_scale.load(), kGlossMin, kGlossMax, buckets.c_str(), lo > hi ? 0.0f : lo, hi,
             (unsigned long long)g_spec_power_none.load(), (unsigned long long)g_spec_map.load(),
-            (unsigned long long)g_gloss_map.load());
+            (unsigned long long)g_gloss_map.load(), (unsigned long long)g_alpha_test_materials.load());
     }
     FILE* t = nullptr;
     if (_wfopen_s(&t, (session::run_dir() + L"\\texture_shaders.txt").c_str(), L"w") == 0 && t) {

@@ -590,7 +590,12 @@ int run(const RunParams& p) {
     D3D12_DESCRIPTOR_RANGE compareRanges[3] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1, 0, 0},
                                                {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 1},
                                                {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 2, 0, 2}};
-    D3D12_ROOT_PARAMETER compareParams[5]{};
+    // OpenRFG64: and the materials, for the shadows through alpha-tested materials' holes (materials.hlsli; flags 128):
+    // the geometry pool's pages (t0.. space1, a table), the material slots (root SRV t7), their textures (t0.. space2, a
+    // table) and s1 (linear, wrapping); depth compare leaves them unset
+    D3D12_DESCRIPTOR_RANGE comparePageRange = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kMaxGeoPages, 0, 1, 0};
+    D3D12_DESCRIPTOR_RANGE compareTextureRange = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, rfgrt_scene::kMaxTextures, 0, 2, 0};
+    D3D12_ROOT_PARAMETER compareParams[8]{};
     compareParams[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
     compareParams[0].DescriptorTable = {3, compareRanges};
     compareParams[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -601,7 +606,19 @@ int run(const RunParams& p) {
     compareParams[3].Constants = {0, 0, sizeof(CompareConstants) / 4};
     compareParams[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
     compareParams[4].Descriptor = {3, 0};
-    ID3D12RootSignature* compareRs = make_root_signature(dev, {5, compareParams, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE});
+    compareParams[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    compareParams[5].DescriptorTable = {1, &comparePageRange};
+    compareParams[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    compareParams[6].Descriptor = {7, 0};
+    compareParams[7].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    compareParams[7].DescriptorTable = {1, &compareTextureRange};
+    D3D12_STATIC_SAMPLER_DESC compareSampler{};
+    compareSampler.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
+    compareSampler.AddressU = compareSampler.AddressV = compareSampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+    compareSampler.MaxLOD = D3D12_FLOAT32_MAX;
+    compareSampler.ShaderRegister = 1;
+    compareSampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    ID3D12RootSignature* compareRs = make_root_signature(dev, {8, compareParams, 1, &compareSampler, D3D12_ROOT_SIGNATURE_FLAG_NONE});
     // The sun shadow's filter: visibility, depth and the game's ClbTexture (t0-t2) and result (u0) in the table,
     // counters (root UAV u1), constants (b0).
     D3D12_DESCRIPTOR_RANGE filterRanges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 3, 0, 0, 0},
@@ -1960,7 +1977,10 @@ int run(const RunParams& p) {
                     cl->Dispatch(1, 1, 1);
                     cl->ResourceBarrier(1, &cb);
                     // pass 1: this frame's visibility, a few rays a pixel
-                    c.flags = depthFlag | frostedFlag;
+                    // OpenRFG64: with the materials (flags 128), through alpha-tested materials' holes; never reading an
+                    // unbound root SRV (no material buffer yet)
+                    const D3D12_GPU_VIRTUAL_ADDRESS sunMaterials = scene.materials_va();
+                    c.flags = depthFlag | frostedFlag | (sunMaterials ? 128u : 0u);
                     cl->SetPipelineState(comparePso);
                     cl->SetComputeRootSignature(compareRs);
                     cl->SetComputeRootDescriptorTable(0, table(kTableTrace));
@@ -1968,6 +1988,11 @@ int run(const RunParams& p) {
                     cl->SetComputeRootUnorderedAccessView(2, countsVa);
                     cl->SetComputeRoot32BitConstants(3, UINT(sizeof(c) / 4), &c, 0);
                     cl->SetComputeRootShaderResourceView(4, tlas.instance_table(k));
+                    if (sunMaterials) {
+                        cl->SetComputeRootDescriptorTable(5, table(kGeoPages));
+                        cl->SetComputeRootShaderResourceView(6, sunMaterials);
+                        cl->SetComputeRootDescriptorTable(7, table(kTableTextures));
+                    }
                     cl->Dispatch((set.width + 7) / 8, (set.height + 7) / 8, 1);
                     // pass 2: into the accumulation over frames (history[histOut], from history[1 - histOut])
                     const D3D12_RESOURCE_BARRIER toTemporal[2] = {
@@ -2683,6 +2708,10 @@ int run(const RunParams& p) {
                          double(tlas.stats.glass_partial) / double(tlas.stats.frames),
                          double(tlas.stats.glass_translucent) / double(tlas.stats.frames),
                          double(tlas.stats.glass_by_mesh) / double(tlas.stats.frames));
+                if (tlas.stats.frames)
+                    logf("TLAS alpha test: per frame %.1f instances non-opaque for an alpha-tested material (rays through "
+                         "their texture's holes: the sun's shadows, the GI's and the reflections' rays)",
+                         double(tlas.stats.alpha_instances) / double(tlas.stats.frames));
                 if (use_screens && tlas.stats.frames)
                     logf("screens: the particles that give light in the TLAS in %llu of %llu frames, %.1f quads in those (%llu at "
                          "most), %llu left out (not finite)",

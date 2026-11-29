@@ -2,22 +2,15 @@
 // each pixel's surface from the game's depth, and the light leaving a surface a ray hits.
 
 #define RT_INSTANCE_TABLE instances  // (rt_query.hlsli: which glass geometries are translucent)
+// OpenRFG64: alpha-tested materials let rays through their holes (materials.hlsli rtq_solid_at)
+#define RTQ_SOLID(q) rtq_solid_at(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), \
+                                  q.CandidateTriangleBarycentrics())
 #include "rt_query.hlsli"
 RaytracingAccelerationStructure scene : register(t5);
 // per InstanceID: x the page (bits 0-7) and the translucent glass geometries (bits 8-31: geometry g at bit 8 + g; tlas.cpp),
 // positions, indices (bit 31: 16-bit), table
 StructuredBuffer<uint4> instances : register(t6);
-ByteAddressBuffer pages[64] : register(t0, space1);  // the geometry pool
-// The meshes' materials (scene.h): a slot of 32 entries a mesh (its index in its geometry table's header), an entry per
-// material map entry: x bits 0-15 its diffuse map's texture + 1 (0: none), bits 16-23 its reflections' lobe exponent
-// (OpenRFG64: exp2(code / 16), 0 unset; material_gloss), bit 31 set when the entry is known; y its
-// tiling (half2); z its colour's r and g (half2); w its colour's b and its self-illumination (half2).
-static const uint kMaterialSlots = 16384;
-static const uint kMaterialEntries = 32;
-static const uint kMaterialTextures = 4096;
-StructuredBuffer<uint4> materials : register(t7);
-Texture2D<float4> material_textures[4096] : register(t0, space2);
-SamplerState material_sampler : register(s1);  // linear, wrapping
+#include "materials.hlsli"  // OpenRFG64: pages, materials, their textures, index_at, rtq_solid_at
 Texture2D<float> depth : register(t0);
 Texture2D<float4> radiance : register(t1);   // the game's lit colour of the previous frame (its units), the opaque scene
 Texture2D<float> prev_depth : register(t2);  // that frame's depth
@@ -300,12 +293,6 @@ bool lit_toward(float3 o, float3 d) {
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
 
-uint index_at(uint page, uint base, bool short_indices, uint k) {
-    if (!short_indices) return pages[NonUniformResourceIndex(page)].Load(base + k * 4);
-    const uint a = base + k * 2;
-    const uint w = pages[NonUniformResourceIndex(page)].Load(a & ~3u);
-    return (a & 2u) ? (w >> 16) : (w & 0xFFFFu);
-}
 
 // A submesh's geometry table (scene.cpp add_mesh): a header (its texture coordinates' offset from its positions, all bits
 // set without; its mesh's material slot), then per BLAS geometry its first index and its material map entry.
@@ -697,7 +684,7 @@ float3 panes_glow(Panes p, float tmax) {
         const uint rtq_c = q.CandidateInstanceContributionToHitGroupIndex();                                      \
         const uint rtq_g = q.CandidateGeometryIndex();                                                            \
         if (rtq_g >= 23u || !((rtq_c >> rtq_g) & 1u)) {                                                           \
-            q.CommitNonOpaqueTriangleHit();                                                                       \
+            if (RTQ_SOLID(q)) q.CommitNonOpaqueTriangleHit();                                                     \
         } else if (RTQ_TRANSLUCENT(q, rtq_c, rtq_g)) {                                                            \
             RTQ_TRANSLUCENT_STEP(q)                                                                               \
         } else {                                                                                                  \
