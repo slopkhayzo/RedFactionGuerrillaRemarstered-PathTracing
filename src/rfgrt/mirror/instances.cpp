@@ -247,6 +247,13 @@ uint32_t transparent_entries(const uint32_t* materials, uint32_t num, uint32_t* 
             if (!m) continue;
             const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
             if (!d) continue;
+            // OpenRFG64: a material whose data is not a pointer yet (seen: 0x20000) ends the map's read exactly as the
+            // fault reading it would (the __except below), without the access violation: each one used up one of the
+            // crash log's 4 reports, which a real crash later would then not get.
+            if (reinterpret_cast<uintptr_t>(d) < 0x100000) {
+                *translucent = 0;
+                return 0;
+            }
             const uint32_t shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
             if (*reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_flags) & 1u)
                 mask |= 1u << i;
