@@ -39,8 +39,12 @@ enum MeshSource : uint32_t {
 //   uint8_t  skin[8 * vertex_count]              (kMeshSkinned: each vertex's 4 bone indices, then its 4 weights, unorm)
 //   float    uv[2 * vertex_count]                (kMeshUV: each vertex's texture coordinates, TexCoord0 as the game's
 //                                                 vertex shaders scale it; the materials' tiling not applied)
+//   uint32_t normal[vertex_count]               (kMeshNormals, with kMeshUV: unorm8 x, y, z, 0 a vertex)
 constexpr uint32_t kMeshSkinned = 1;  // MeshAdd::flags: skinned on the GPU by the game (rl_skin_instance's palette)
 constexpr uint32_t kMeshUV = 2;       // MeshAdd::flags: texture coordinates follow
+// OpenRFG (VOM): MeshAdd::flags: each vertex's normal follows the texture coordinates (with kMeshUV only), its mesh's
+// own space, unorm8 x, y, z (n * 0.5 + 0.5) and a zero byte: the smooth normal the game shades with, for the GI
+constexpr uint32_t kMeshNormals = 4;
 struct MeshAdd {
     RecordHeader h;
     uint32_t id;  // the plugin's number for the mesh, never reused in a session
@@ -129,10 +133,10 @@ struct TextureAdd {
 constexpr uint64_t align8(uint64_t n) { return (n + 7) & ~uint64_t(7); }
 
 struct MeshLayout {
-    uint64_t positions, indices, submeshes, ranges, skin, uv, bytes;  // offsets from the record's start, and its size
+    uint64_t positions, indices, submeshes, ranges, skin, uv, normals, bytes;  // offsets from the record's start, its size
 };
 inline MeshLayout mesh_layout(uint64_t vertex_count, uint64_t index_count, uint64_t index_bytes, uint64_t submesh_count,
-                              uint64_t range_count, bool skinned = false, bool uv = false) {
+                              uint64_t range_count, bool skinned = false, bool uv = false, bool normals = false) {
     MeshLayout l{};
     l.positions = sizeof(MeshAdd);
     l.indices = l.positions + align8(vertex_count * 12);
@@ -140,7 +144,8 @@ inline MeshLayout mesh_layout(uint64_t vertex_count, uint64_t index_count, uint6
     l.ranges = l.submeshes + align8(submesh_count * sizeof(Submesh));
     l.skin = l.ranges + align8(range_count * sizeof(Range));
     l.uv = l.skin + (skinned ? align8(vertex_count * 8) : 0);
-    l.bytes = l.uv + (uv ? align8(vertex_count * 8) : 0);
+    l.normals = l.uv + (uv ? align8(vertex_count * 8) : 0);
+    l.bytes = l.normals + (uv && normals ? align8(vertex_count * 4) : 0);
     return l;
 }
 

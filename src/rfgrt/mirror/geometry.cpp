@@ -117,6 +117,11 @@ struct Counters {
     std::atomic<uint64_t> skip_position_format[kFormats]{};
     std::atomic<uint64_t> uv_format[kFormats]{};  // texture coordinates in a format not read (sent without them)
     std::atomic<uint64_t> with_uv{0};
+    // OpenRFG (VOM): vertex normals sent (kMeshNormals), in a format not read; the convention check: over the first
+    // meshes' triangles, the sum of |cos| between each vertex normal and its triangle's normal (x 1000), the count, and
+    // how many face away from it (a sign the other way round is fine: the winding decides it)
+    std::atomic<uint64_t> with_normals{0}, normal_format[kFormats]{}, normal_cos_sum{0}, normal_cos_n{0}, normal_cos_neg{0},
+        normal_checked{0};
 } g_n;
 
 const char* position_format_name(int f) {
@@ -150,6 +155,8 @@ struct Source {
     uint32_t bone_offset = 0, weight_offset = 0;
     bool uv = false;       // TexCoord0 in the vertex: sent along (kMeshUV)
     uint32_t uv_offset = 0, uv_format = 0;
+    bool normals = false;  // OpenRFG (VOM): the vertex normal (with the texture coordinates): sent along (kMeshNormals)
+    uint32_t normal_offset = 0, normal_format = 0;
     const uint8_t* indices = nullptr;
     uint32_t index_bytes = 0;  // 0: no index buffer (vertex order)
     uint32_t index_count = 0;  // of the source (vertex_count without an index buffer)
@@ -375,6 +382,30 @@ bool describe(uint8_t* geometry, uint8_t* desc, uint8_t* init, Creator creator, 
         }
         break;
     }
+    // OpenRFG (VOM): the vertex normal (VertexAttributeId Normal), for the GI's rays around the smooth normal the game
+    // shades with (the depth buffer gives each triangle's flat one: the polygons showed in the indirect light)
+    for (uint32_t i = 0; i < count && i < 17 && s.uv && !s.terrain; ++i) {
+        const uint8_t* b = format + rfg::off::VertexFormat_attributes + i * rfg::off::VertexAttributeDescription_size;
+        if (b[2] != stream || b[0] != 1 /* VertexAttributeId Normal */) continue;
+        const uint32_t off = rfg::field<uint32_t>(format, rfg::off::VertexFormat_attributeOffsets + i * 4);
+        uint32_t size = 0;
+        switch (b[1]) {
+            case 2: size = 12; break;                                        // x32y32z32_float
+            case 3: size = 16; break;                                        // x32y32z32w32_float
+            case 4: case 7: case 8: size = 8; break;                         // x16y16z16w16 float, snorm, unorm
+            case 9: case 11: case 21: case 22: size = 4; break;              // x8y8z8w8 unorm, snorm; z8y8x8w8; D3dColor
+            case 24: size = 3; break;                                        // x8y8z8_snorm
+            default: break;
+        }
+        if (size && off + size <= s.stride) {
+            s.normals = true;
+            s.normal_offset = off;
+            s.normal_format = b[1];
+        } else {
+            ++g_n.normal_format[std::min<int>(b[1], kFormats - 1)];
+        }
+        break;
+    }
     if (primitive != 0 /* TriangleList */ && primitive != 1 /* TriangleStrip */) return ++g_n.skip_primitive, false;
     s.strip = primitive == 1;
     s.index_bytes = index_format == 1 ? 2 : index_format == 2 ? 4 : 0;
@@ -479,7 +510,8 @@ void plan(Source& s) {
         s.submeshes.push_back(out);
     }
     s.out_index_count = s.strip ? uint32_t(cursor) : s.index_count;
-    s.layout = mesh_layout(s.vertex_count, s.out_index_count, s.out_index_bytes, s.submeshes.size(), s.ranges.size(), s.skinned, s.uv);
+    s.layout = mesh_layout(s.vertex_count, s.out_index_count, s.out_index_bytes, s.submeshes.size(), s.ranges.size(), s.skinned, s.uv,
+                           s.normals);
 }
 
 // rl_terrain_depth_only's vertex shader: y = v0.x / 64; u = v0.y + 32768; x = u mod 256; z = u div 256.
@@ -490,6 +522,26 @@ void terrain_position(const uint8_t* vertex, float* p) {
     p[0] = float(cell & 0xFF);
     p[1] = float(v[0]) * (1.0f / 64.0f);
     p[2] = float(cell >> 8);
+}
+
+// OpenRFG (VOM): a vertex normal in its game format, normalised (false: not readable, or no length)
+bool read_normal(const uint8_t* v, uint32_t format, float* n) {
+    auto un8 = [](uint8_t c) { return float(c) * (2.0f / 255.0f) - 1.0f; };
+    auto sn8 = [](uint8_t c) { const float f = float(int8_t(c)) * (1.0f / 127.0f); return f < -1.0f ? -1.0f : f; };
+    switch (format) {
+        case 2: case 3: memcpy(n, v, 12); break;
+        case 4: { uint16_t h[3]; memcpy(h, v, 6); for (int k = 0; k < 3; ++k) n[k] = half_to_float(h[k]); break; }
+        case 7: { int16_t c[3]; memcpy(c, v, 6); for (int k = 0; k < 3; ++k) n[k] = float(c[k]) * (1.0f / 32767.0f); break; }
+        case 8: { uint16_t c[3]; memcpy(c, v, 6); for (int k = 0; k < 3; ++k) n[k] = float(c[k]) * (2.0f / 65535.0f) - 1.0f; break; }
+        case 9: for (int k = 0; k < 3; ++k) n[k] = un8(v[k]); break;
+        case 21: case 22: for (int k = 0; k < 3; ++k) n[k] = un8(v[2 - k]); break;  // stored z, y, x
+        case 11: case 24: for (int k = 0; k < 3; ++k) n[k] = sn8(v[k]); break;
+        default: return false;
+    }
+    const float l = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(l > 1e-4f) || !(l < 1e4f)) return false;
+    for (int k = 0; k < 3; ++k) n[k] /= l;
+    return true;
 }
 
 void fill_mesh(uint8_t* dst, void* ctx) {
@@ -505,7 +557,7 @@ void fill_mesh(uint8_t* dst, void* ctx) {
     m->index_bytes = s.out_index_bytes;
     m->submesh_count = uint32_t(s.submeshes.size());
     m->range_count = uint32_t(s.ranges.size());
-    m->flags = (s.skinned ? kMeshSkinned : 0) | (s.uv ? kMeshUV : 0);
+    m->flags = (s.skinned ? kMeshSkinned : 0) | (s.uv ? kMeshUV : 0) | (s.uv && s.normals ? kMeshNormals : 0);
     if (s.name) strncpy_s(m->name, s.name, _TRUNCATE);
     auto* pos = reinterpret_cast<float*>(dst + s.layout.positions);
     if (s.terrain) {
@@ -564,6 +616,50 @@ void fill_mesh(uint8_t* dst, void* ctx) {
             }
         }
     }
+    if (s.uv && s.normals) {
+        // OpenRFG (VOM): unorm8 x, y, z a vertex (an unreadable one points up: the GI checks it against the triangle)
+        auto* out = reinterpret_cast<uint32_t*>(dst + s.layout.normals);
+        for (uint32_t i = 0; i < s.vertex_count; ++i) {
+            float n[3] = {0.0f, 1.0f, 0.0f};
+            read_normal(s.vertices + size_t(i) * s.stride + s.normal_offset, s.normal_format, n);
+            uint32_t c = 0;
+            for (int k = 0; k < 3; ++k) {
+                const float u = (n[k] * 0.5f + 0.5f) * 255.0f + 0.5f;
+                c |= uint32_t(u < 0.0f ? 0.0f : u > 255.0f ? 255.0f : u) << (8 * k);
+            }
+            out[i] = c;
+        }
+        // the convention check, on the first meshes: each triangle's vertex normals against its own normal
+        if (g_n.normal_checked.fetch_add(1) < 64 && s.out_index_count >= 3) {
+            const auto* pos = reinterpret_cast<const float*>(dst + s.layout.positions);
+            const uint8_t* idx = dst + s.layout.indices;
+            auto at = [&](uint32_t k) {
+                return s.out_index_bytes == 2 ? uint32_t(reinterpret_cast<const uint16_t*>(idx)[k]) : reinterpret_cast<const uint32_t*>(idx)[k];
+            };
+            uint64_t sum = 0, n_cos = 0, neg = 0;
+            const uint32_t tris = std::min<uint32_t>(s.out_index_count / 3, 4096);
+            for (uint32_t tri = 0; tri < tris; ++tri) {
+                const uint32_t a = at(tri * 3), b = at(tri * 3 + 1), c = at(tri * 3 + 2);
+                if (a >= s.vertex_count || b >= s.vertex_count || c >= s.vertex_count) continue;
+                const float* p0 = pos + size_t(a) * 3; const float* p1 = pos + size_t(b) * 3; const float* p2 = pos + size_t(c) * 3;
+                const float e1[3] = {p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]}, e2[3] = {p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+                float f[3] = {e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                const float fl = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
+                if (!(fl > 1e-8f)) continue;
+                for (uint32_t v : {a, b, c}) {
+                    const uint32_t q = out[v];
+                    const float vn[3] = {float(q & 0xFF) / 127.5f - 1.0f, float((q >> 8) & 0xFF) / 127.5f - 1.0f, float((q >> 16) & 0xFF) / 127.5f - 1.0f};
+                    const float cosv = (vn[0] * f[0] + vn[1] * f[1] + vn[2] * f[2]) / fl;
+                    sum += uint64_t(fabsf(cosv) * 1000.0f);
+                    ++n_cos;
+                    if (cosv < 0.0f) ++neg;
+                }
+            }
+            g_n.normal_cos_sum += sum;
+            g_n.normal_cos_n += n_cos;
+            g_n.normal_cos_neg += neg;
+        }
+    }
 }
 
 std::mutex g_samples_mutex;
@@ -599,6 +695,7 @@ void count_sent(const MeshAdd& m) {
     if (m.source == kSourceTerrain) ++g_n.terrain;
     if (m.flags & kMeshSkinned) ++g_n.skinned_sent;
     if (m.flags & kMeshUV) ++g_n.with_uv;
+    if (m.flags & kMeshNormals) ++g_n.with_normals;  // OpenRFG (VOM)
     g_n.vertices += m.vertex_count;
     g_n.triangles += m.index_count / 3;
     g_n.submeshes += m.submesh_count;
@@ -887,6 +984,22 @@ void log_mirror(bool at_exit) {
     }
     LOG("mirror: texture coordinates sent with %llu meshes; in a format not read:%s", static_cast<unsigned long long>(g_n.with_uv.load()),
         uvf.empty() ? " none" : uvf.c_str());
+    {  // OpenRFG (VOM): the vertex normals
+        std::string nf;
+        for (int f = 0; f < kFormats; ++f) {
+            if (const uint64_t n = g_n.normal_format[f].load()) {
+                char item[48];
+                snprintf(item, sizeof(item), " %s:%llu", position_format_name(f), static_cast<unsigned long long>(n));
+                nf += item;
+            }
+        }
+        const uint64_t cn = g_n.normal_cos_n.load();
+        LOG("mirror: vertex normals sent with %llu meshes (in a format not read:%s); against their triangles (the first "
+            "meshes, %llu vertex normals): mean |cos| %.3f, facing away %.1f%%",
+            static_cast<unsigned long long>(g_n.with_normals.load()), nf.empty() ? " none" : nf.c_str(),
+            static_cast<unsigned long long>(cn), cn ? double(g_n.normal_cos_sum.load()) / 1000.0 / double(cn) : 0.0,
+            cn ? 100.0 * double(g_n.normal_cos_neg.load()) / double(cn) : 0.0);
+    }
     LOG("mirror: terrain: %llu height meshes sent chunk by chunk, %llu whole (no chunk table), %llu released before their "
         "chunk table came", static_cast<unsigned long long>(g_n.terrain_chunked.load()),
         static_cast<unsigned long long>(g_n.terrain_whole.load()), static_cast<unsigned long long>(g_n.terrain_dropped.load()));

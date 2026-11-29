@@ -16,6 +16,12 @@ StructuredBuffer<uint4> materials : register(t7);
 Texture2D<float4> material_textures[4096] : register(t0, space2);
 SamplerState material_sampler : register(s1);  // linear, wrapping
 
+// OpenRFG (VOM): a submesh header's texture coordinates (its x, all bits set: none): their offset from the positions
+// (256-aligned), and their stride, 12 bytes a vertex where the vertex normals sit beside them (bit 0: kMeshNormals,
+// scene.cpp), else 8
+uint uv_offset(uint hx) { return hx & ~0xFFu; }
+uint uv_stride(uint hx) { return (hx & 1u) != 0u ? 12u : 8u; }
+
 uint index_at(uint page, uint base, bool short_indices, uint k) {
     if (!short_indices) return pages[NonUniformResourceIndex(page)].Load(base + k * 4);
     const uint a = base + k * 2;
@@ -46,10 +52,10 @@ bool rtq_solid_at(uint instance, uint geometry, uint primitive, float2 bary) {
     const uint i0 = index_at(page, ibase, short_indices, k), i1 = index_at(page, ibase, short_indices, k + 1),
                i2 = index_at(page, ibase, short_indices, k + 2);
     const float2 tiling = float2(f16tof32(mat.y & 0xFFFFu), f16tof32(mat.y >> 16));
-    const uint uvBase = g.y + head.x;
-    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * 8));
-    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * 8));
-    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * 8));
+    const uint uvBase = g.y + uv_offset(head.x), uvStride = uv_stride(head.x);
+    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * uvStride));
+    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * uvStride));
+    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * uvStride));
     const float2 uv = (t0 + bary.x * (t1 - t0) + bary.y * (t2 - t0)) * tiling;
     const float a = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, 0.0).a;
     return !(a < 0.5);  // (not a number: solid)

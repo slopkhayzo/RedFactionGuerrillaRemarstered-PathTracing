@@ -323,7 +323,13 @@ bool Scene::read_records(int si) {
 Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, int si) {
     const bool skinned = (m.flags & kMeshSkinned) != 0;
     const bool uv = (m.flags & kMeshUV) != 0;
-    const MeshLayout l = mesh_layout(m.vertex_count, m.index_count, m.index_bytes, m.submesh_count, m.range_count, skinned, uv);
+    const bool normals_sent = uv && (m.flags & kMeshNormals) != 0;
+    const MeshLayout l = mesh_layout(m.vertex_count, m.index_count, m.index_bytes, m.submesh_count, m.range_count, skinned, uv,
+                                     normals_sent);
+    // OpenRFG (VOM): the vertex normals go beside each vertex's texture coordinates (a 12-byte stride: float2, then the
+    // normal's unorm8 x, y, z), the header's offset (256-aligned) with bit 0 set (trace_common.hlsli uv_stride). Not
+    // for a skinned mesh yet: its normals would need its pose (the GI keeps the flat normal on it).
+    const bool normals = normals_sent && !skinned;
     if (l.bytes != m.h.bytes || (m.index_bytes != 2 && m.index_bytes != 4) || !m.vertex_count || !m.submesh_count ||
         m.submesh_count > kMaxItems)
         return Added::Rejected;
@@ -337,7 +343,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     }
     const uint64_t pos_bytes = uint64_t(m.vertex_count) * 12, idx_bytes = uint64_t(m.index_count) * m.index_bytes;
     const uint64_t skin_bytes = skinned ? uint64_t(m.vertex_count) * 8 : 0;
-    const uint64_t uv_bytes = uv ? uint64_t(m.vertex_count) * 8 : 0;
+    const uint64_t uv_bytes = uv ? uint64_t(m.vertex_count) * (normals ? 12 : 8) : 0;
     // The geometry tables: per submesh a header (the texture coordinates' offset from the positions, or all bits set; the
     // mesh's material slot), then for each of its BLAS's geometries (its valid ranges, in order, as the build loop below
     // takes them) its first index and its material map entry, for what rays hit (trace_common.hlsli).
@@ -365,7 +371,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     const uint64_t table_bytes = tables.size() * 4;
     const uint64_t uv_at = round256(pos_bytes) + round256(idx_bytes) + round256(skin_bytes) + round256(table_bytes);
     if (uv && uv_at < 0xFFFFFFFFull)
-        for (size_t h : headers) tables[h] = uint32_t(uv_at);
+        for (size_t h : headers) tables[h] = uint32_t(uv_at) | (normals ? 1u : 0u);
     const uint64_t need = uv_at + round256(uv_bytes);
     if (need > upload_size_ / 2) return Added::Rejected;
     const uint64_t off = upload_alloc(need);
@@ -391,7 +397,14 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     if (skinned) memcpy(upload_cpu_ + off + round256(pos_bytes) + round256(idx_bytes), record + l.skin, skin_bytes);
     if (table_bytes)
         memcpy(upload_cpu_ + off + round256(pos_bytes) + round256(idx_bytes) + round256(skin_bytes), tables.data(), table_bytes);
-    if (uv_bytes) memcpy(upload_cpu_ + off + uv_at, record + l.uv, uv_bytes);
+    if (uv_bytes && !normals) memcpy(upload_cpu_ + off + uv_at, record + l.uv, uv_bytes);
+    if (uv_bytes && normals) {  // OpenRFG (VOM): interleaved, uv then normal
+        uint8_t* dst = upload_cpu_ + off + uv_at;
+        for (uint32_t v = 0; v < m.vertex_count; ++v) {
+            memcpy(dst + size_t(v) * 12, record + l.uv + size_t(v) * 8, 8);
+            memcpy(dst + size_t(v) * 12 + 8, record + l.normals + size_t(v) * 4, 4);
+        }
+    }
     const D3D12_GPU_VIRTUAL_ADDRESS vb = upload_->GetGPUVirtualAddress() + off;
     const D3D12_GPU_VIRTUAL_ADDRESS ib = vb + round256(pos_bytes);
 

@@ -1114,7 +1114,7 @@ int run(const RunParams& p) {
         char v[8] = {};
         return GetEnvironmentVariableA("RFGRT_TELEMETRY_GICENSUS", v, sizeof(v)) > 0 && v[0] == '1';
     }();
-    uint64_t census[25] = {};
+    uint64_t census[27] = {};  // OpenRFG (VOM): 25, 26 the GI's pixels sampled, and those with a smooth normal
     uint64_t lightFrames = 0, lightsTraced = 0;
     // The game's lit colour (GI's hits read it where the game drew them in the previous frame)
     ID3D12Resource* radiance = nullptr;
@@ -1703,7 +1703,7 @@ int run(const RunParams& p) {
                     } else if (mode == rfgrt_ipc::kModeSunShadows) {
                         for (int i = 0; i < 9; ++i) st.shadow[i] += c[i];
                         if (giCensus)
-                            for (int i = 0; i < 25; ++i) census[i] += c[100 + i];
+                            for (int i = 0; i < 27; ++i) census[i] += c[100 + i];
                         st.glass_px += c[60];
                         st.glass_lit += c[61];
                         static uint64_t skyLog = 0;
@@ -2856,7 +2856,10 @@ int run(const RunParams& p) {
                              kCensusClass[cc], static_cast<unsigned long long>(v[0]), double(v[1]) / nn, double(v[2]) / nn,
                              double(v[3]) / nn, double(v[4]) / nn);
                     }
-                    memset(census, 0, sizeof(census));
+                    if (census[25])  // OpenRFG (VOM)
+                        logf("GI census: the smooth normal (vertex normals, smooth_normal_at) on %.1f%% of %llu pixels sampled",
+                             100.0 * double(census[26]) / double(census[25]), static_cast<unsigned long long>(census[25]));
+                memset(census, 0, sizeof(census));
                 }
                 uint64_t both = 0;
                 for (uint64_t r : st.ratio) both += r;

@@ -141,12 +141,21 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     const float dist = length(p - cam_origin.xyz);
     const float3 origin = p + n * (0.02 + 0.002 * dist);
+    // OpenRFG (VOM): the rays go round the smooth normal the game shades with, where the mesh has vertex normals
+    // (smooth_normal_at), from just off the flat surface; one the smooth normal sends under it is mirrored back up
+    float3 ns;
+    const bool smooth = smooth_normal_at(p, n, ns);
+    if ((flags & 128) != 0 && all((id.xy & 7u) == 0u)) {  // the census: how many get it
+        InterlockedAdd(frame_counts[125], 1u);
+        if (smooth) InterlockedAdd(frame_counts[126], 1u);
+    }
     const uint rays = max(uint(gi.x), 1u);
     float3 sum = 0.0;
     for (uint i = 0; i < rays; ++i) {
         const uint h1 = hash((id.x * 73856093u) ^ (id.y * 19349663u) ^ ((shadow.w * 16u + i + 7u) * 83492791u));
         const uint h2 = hash(h1 + 0x9E3779B9u);
-        const float3 dir = cosine_dir(n, unit(h1), unit(h2));
+        const float3 dir0 = cosine_dir(ns, unit(h1), unit(h2));
+        const float3 dir = dot(dir0, n) > 0.0 ? dir0 : reflect(dir0, n);
         RayDesc ray;
         ray.Origin = origin;
         ray.Direction = dir;
@@ -172,7 +181,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     }
     float3 e = PI * sum / float(rays);  // cosine-weighted: E = pi * the mean radiance
     // OpenRFG64: the emitters' light, sampled toward them (GI.Emitters), at most GI.Clamp x pi
-    e += PI * ray_clamp(emitter_light(origin, n, hash((id.x * 2654435761u) ^ (id.y * 40503u) ^ (shadow.w * 977u) ^ 0xA511E9B3u)) / PI);
+    e += PI * ray_clamp(emitter_light(origin, ns, hash((id.x * 2654435761u) ^ (id.y * 40503u) ^ (shadow.w * 977u) ^ 0xA511E9B3u)) / PI);
     // OpenRFG64: nothing not finite goes on into the history and the denoiser's (it stayed there, the light tinted)
     if (!all(isfinite(e))) e = float3(0.0, 0.0, 0.0);
     traced[id.xy] = float4(e, 1.0);

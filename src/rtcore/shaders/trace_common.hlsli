@@ -386,10 +386,10 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
     if (tex == 0u || tex > kMaterialTextures || head.x == 0xFFFFFFFFu) return s;
     const float2 tiling = float2(f16tof32(mat.y & 0xFFFFu), f16tof32(mat.y >> 16));
     const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));
-    const uint uvBase = g.y + head.x;
-    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * 8)) * tiling;
-    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * 8)) * tiling;
-    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * 8)) * tiling;
+    const uint uvBase = g.y + uv_offset(head.x), uvStride = uv_stride(head.x);
+    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * uvStride)) * tiling;
+    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * uvStride)) * tiling;
+    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * uvStride)) * tiling;
     const float2 uv = t0 + bary.x * (t1 - t0) + bary.y * (t2 - t0);
     uint w, h, levels;
     material_textures[NonUniformResourceIndex(tex - 1u)].GetDimensions(0, w, h, levels);
@@ -416,6 +416,56 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
 // toward it instead of all of its light.
 // OpenRFG64: an emitter (a lamp, a screen: GI.Emissive) gives off its albedo times its glow over pi on top of what it
 // sends back of its light.
+// OpenRFG (VOM): the smooth normal of the surface a pixel shows (`p` from the depth, `n` its flat normal facing the
+// camera), the normal the game shades it with, but its normal maps: the camera's ray to p meets a triangle there, of a
+// mesh with vertex normals (kMeshNormals: the texture coordinates' stream at a 12-byte stride, uv_stride), and they are
+// interpolated over it and turned into the world. False, `ns` the flat normal: nothing met at p, a mesh without them, or
+// one that turns more than about 75 degrees from the flat normal (not this surface's). The GI's rays go round it, so
+// that a low-poly mesh's polygons do not show in the indirect light (each one's rays went round its own flat normal).
+bool smooth_normal_at(float3 p, float3 n, out float3 ns) {
+    ns = n;
+    const float3 v = p - cam_origin.xyz;
+    const float dist = length(v);
+    if (!(dist > 1e-3)) return false;
+    const float tol = max(0.05, 0.01 * dist);
+    RayDesc ray;
+    ray.Origin = cam_origin.xyz;
+    ray.Direction = v / dist;
+    ray.TMin = 0.0;
+    ray.TMax = dist + tol;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
+    RT_PROCEED(q);
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT || abs(q.CommittedRayT() - dist) > tol) return false;
+    const uint4 g = instances[q.CommittedInstanceID()];
+    const uint page = g.x & 0xFFu;
+    if (page >= 64u) return false;
+    const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
+    if (head.x == 0xFFFFFFFFu || (head.x & 1u) == 0u) return false;
+    const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + q.CommittedGeometryIndex() * 8);
+    const bool short_indices = (g.z & 0x80000000u) != 0;
+    const uint ibase = g.z & 0x7FFFFFFFu;
+    const uint k = geo.x + q.CommittedPrimitiveIndex() * 3;
+    const uint i0 = index_at(page, ibase, short_indices, k), i1 = index_at(page, ibase, short_indices, k + 1),
+               i2 = index_at(page, ibase, short_indices, k + 2);
+    const uint nBase = g.y + uv_offset(head.x) + 8;
+    const uint c0 = pages[NonUniformResourceIndex(page)].Load(nBase + i0 * 12), c1 = pages[NonUniformResourceIndex(page)].Load(nBase + i1 * 12),
+               c2 = pages[NonUniformResourceIndex(page)].Load(nBase + i2 * 12);
+    const float3 n0 = float3(c0 & 0xFFu, (c0 >> 8) & 0xFFu, (c0 >> 16) & 0xFFu) / 127.5 - 1.0;
+    const float3 n1 = float3(c1 & 0xFFu, (c1 >> 8) & 0xFFu, (c1 >> 16) & 0xFFu) / 127.5 - 1.0;
+    const float3 n2 = float3(c2 & 0xFFu, (c2 >> 8) & 0xFFu, (c2 >> 16) & 0xFFu) / 127.5 - 1.0;
+    const float2 bary = q.CommittedTriangleBarycentrics();
+    const float3 nl = n0 + bary.x * (n1 - n0) + bary.y * (n2 - n0);
+    float3 nw = mul((float3x3)q.CommittedObjectToWorld3x4(), nl);
+    const float len = length(nw);
+    if (!(len > 1e-4)) return false;
+    nw /= len;
+    if (dot(nw, n) < 0.0) nw = -nw;  // the side the camera sees (a two-sided surface, the other winding)
+    if (dot(nw, n) < 0.25) return false;
+    ns = nw;
+    return true;
+}
+
 float3 surface_radiance(Surface s, float3 e) {
     if (s.emit) return s.albedo / PI * (e + s.glow);
     return s.albedo / PI * lerp(e, float3(4.0, 4.0, 4.0), saturate(s.glow));
@@ -552,10 +602,10 @@ float3 pane_pass(uint instance, uint geometry, uint primitive, float2 bary, floa
     n /= area2;
     const float2 tiling = float2(f16tof32(mat.y & 0xFFFFu), f16tof32(mat.y >> 16));
     const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));
-    const uint uvBase = g.y + head.x;
-    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * 8)) * tiling;
-    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * 8)) * tiling;
-    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * 8)) * tiling;
+    const uint uvBase = g.y + uv_offset(head.x), uvStride = uv_stride(head.x);
+    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * uvStride)) * tiling;
+    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * uvStride)) * tiling;
+    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * uvStride)) * tiling;
     const float2 uv = t0 + bary.x * (t1 - t0) + bary.y * (t2 - t0);
     uint w, h, levels;
     material_textures[NonUniformResourceIndex(tex - 1u)].GetDimensions(0, w, h, levels);
