@@ -154,7 +154,14 @@ void main(uint3 id : SV_DispatchThreadID) {
         // turned away (kTerminatorTo); what shades it from further away (a wall, a roof) still does. Lights' shadows do
         // the same (light_shadow.hlsl: no rays at all from a triangle facing away).
         const float facing = dot(n, to_sun);
-        const float tmin = kTerminatorSkip * saturate((kTerminatorFrom - facing) / (kTerminatorFrom - kTerminatorTo));
+        float tmin = kTerminatorSkip * saturate((kTerminatorFrom - facing) / (kTerminatorFrom - kTerminatorTo));
+        // OpenRFG (VOM): never as far as the surface's own plane. From a surface turned away from the sun the rays cross
+        // its plane `off / -facing` out (the origin is `off` off it): on the surface itself when it is large, a roof's or
+        // a thin wall's inner side, which the game shades with its outer side's normal; skipped, the sun lit the rooms
+        // through their roofs (Parker's round tower: the dome and the walls under it in the sun, the beams' shadows on
+        // them). The skip stops at three quarters of the way (a flat surface meets the ray at its plane); a low-poly
+        // facet by the terminator crosses its plane far out, past its edges, and keeps most of its skip.
+        if (facing < 0.0) tmin = min(tmin, 0.75 * (0.02 + 0.002 * dist) / max(-facing, 1e-3));
         const float rotation = float(hash(id.x + id.y * 4099u + shadow.w * 16777619u) & 0xFFFFu) / 65536.0 * 6.2831853;
         float lit = 0.0;
         for (uint i = 0; i < rays; ++i) {
