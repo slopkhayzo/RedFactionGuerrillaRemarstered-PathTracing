@@ -733,7 +733,7 @@ int run(const RunParams& p) {
             // as a root CBV (b0), and the geometry pool's pages (t0-t63, space1) in a table.
             D3D12_DESCRIPTOR_RANGE giRanges[2] = {{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 5, 0, 0, 0}, {D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1, 0, 0, 5}};
             D3D12_DESCRIPTOR_RANGE pageRange = {D3D12_DESCRIPTOR_RANGE_TYPE_SRV, kMaxGeoPages, 0, 1, 0};
-            D3D12_ROOT_PARAMETER gp[17]{};
+            D3D12_ROOT_PARAMETER gp[19]{};
             gp[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
             gp[0].DescriptorTable = {2, giRanges};
             gp[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
@@ -769,6 +769,12 @@ int run(const RunParams& p) {
             // the frame's particles that give light (tlas.h ScreenQuads, trace_common.hlsli screens_along): root SRV t8
             gp[16].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
             gp[16].Descriptor = {8, 0};
+            // OpenRFG (VOM): the characters' posed vertex normals (skinning.h posed_table, posed_normals; gi_trace.hlsl): root
+            // SRVs t9, t10
+            gp[17].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            gp[17].Descriptor = {9, 0};
+            gp[18].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+            gp[18].Descriptor = {10, 0};
             // s0: linear, clamped (the fog reads its froxels between their centres); s1: linear, wrapping (the materials'
             // textures)
             D3D12_STATIC_SAMPLER_DESC samplers[2]{};
@@ -780,7 +786,7 @@ int run(const RunParams& p) {
             samplers[1] = samplers[0];
             samplers[1].AddressU = samplers[1].AddressV = samplers[1].AddressW = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
             samplers[1].ShaderRegister = 1;
-            giRs = make_root_signature(dev, {17, gp, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_NONE});
+            giRs = make_root_signature(dev, {19, gp, 2, samplers, D3D12_ROOT_SIGNATURE_FLAG_NONE});
             if (!giRs) return fail("GI root signature", E_FAIL);
             pd.pRootSignature = giRs;
             pd.CS = {g_gi_trace_cs, sizeof(g_gi_trace_cs)};
@@ -2099,7 +2105,8 @@ int run(const RunParams& p) {
                         const bool radianceOk = radiance && historyValid && rfgrt_ipc::load64(&b->radiance_frame) >= next - 1;
                         if (radianceOk) ++radianceFrames;
                         g.base.flags = depthFlag | historyFlag | (radianceOk ? 16u : 0u) | frostedFlag | tintFlag | (giCensus ? 128u : 0u) |
-                                    (screenQuads.count(k) ? 256u : 0u);  // the screens' picture quads (screens_along)
+                                    (screenQuads.count(k) ? 256u : 0u) |  // the screens' picture quads (screens_along)
+                                    (skinning.posed_table(k) ? 512u : 0u);  // OpenRFG (VOM): the posed normals (gi_trace.hlsl)
                         g.base.shadow[1] = uint32_t(b->gi_filter_radius >= 0 ? b->gi_filter_radius : 0);
                         memcpy(g.ambient, h->ambient, sizeof(g.ambient));
                         memcpy(g.back_ambient, h->back_ambient, sizeof(g.back_ambient));
@@ -2175,6 +2182,9 @@ int run(const RunParams& p) {
                         // its pixels tracing from the frame's pixel under a jittered point of it (Halton 2, 3: about 8
                         // points per frame pixel it covers), and Ray Reconstruction upscales the light to the frame's size.
                         const bool rrUse = rrOn && set.rr_out && b->gi_denoiser == 2 && dlssMode >= dlss::kModeDlaa;
+                        // OpenRFG (VOM): the GI's smooth normals into Ray Reconstruction's normal guide (gi_trace.hlsl u7,
+                        // rr_guides.hlsl): with the flat ones it kept each polygon's light apart from its neighbours'
+                        if (rrUse && set.rr_normal) g.base.flags |= 1024u;
                         unsigned rw = set.width, rh = set.height;
                         if (rrUse) dlss::render_size(set.width, set.height, dlssMode, rw, rh);
                         const bool upscaling = rw < set.width || rh < set.height;
@@ -2249,6 +2259,10 @@ int run(const RunParams& p) {
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }
                         if (const D3D12_GPU_VIRTUAL_ADDRESS eva = screenQuads.data(k)) cl->SetComputeRootShaderResourceView(16, eva);
+                        if (const D3D12_GPU_VIRTUAL_ADDRESS pt = skinning.posed_table(k)) {  // OpenRFG (VOM): gi_trace.hlsl
+                            cl->SetComputeRootShaderResourceView(17, pt);
+                            cl->SetComputeRootShaderResourceView(18, skinning.posed_normals(k));
+                        }
                         if (probeFrame[k] == next && probePso) {  // the crosshair probe (Test.ProbeKey)
                             cl->SetPipelineState(probePso);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
@@ -2286,6 +2300,7 @@ int run(const RunParams& p) {
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 9));
                         cl->SetPipelineState(giTracePso);
                         cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
+                        if (rrUse && set.rr_normal) cl->SetComputeRootDescriptorTable(12, table(kTableRrGuides + 3));  // OpenRFG (VOM): u7
                         cl->Dispatch(rgx, rgy, 1);
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 10));
                         partsStamped = true;
@@ -2393,6 +2408,12 @@ int run(const RunParams& p) {
                                                         srv = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
                             const D3D12_RESOURCE_BARRIER r1 = transition(set.gi_traced, uav, srv);
                             cl->ResourceBarrier(1, &r1);
+                            if (set.rr_normal) {  // OpenRFG (VOM): the trace's smooth normals written there first
+                                D3D12_RESOURCE_BARRIER nb{};
+                                nb.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+                                nb.UAV.pResource = set.rr_normal;
+                                cl->ResourceBarrier(1, &nb);
+                            }
                             cl->SetComputeRootSignature(rrGuidesRs);
                             cl->SetComputeRootDescriptorTable(0, table(kTableRrGuides));
                             cl->SetComputeRootConstantBufferView(1, giCb->GetGPUVirtualAddress() + uint64_t(k) * 512);

@@ -7,6 +7,15 @@
 // a mode below DLAA gets the rays at its render size, each pixel tracing from the frame's pixel under a jittered point
 // of it: gi_source, and upscales them).
 
+// OpenRFG (VOM): the characters' posed vertex normals (skinning.h): by the frame's instance index, where its normals
+// start in posed_normals (in uints, + 1; 0: none), and those (unorm8 x, y, z a vertex); bound where flags has 512
+// (trace_common.hlsli smooth_normal_at)
+ByteAddressBuffer posed_table : register(t9);
+ByteAddressBuffer posed_normals : register(t10);
+#define RT_POSED_NORMALS 1
+// OpenRFG (VOM): where flags has 1024, Ray Reconstruction's normal guide (rr_guides.hlsl): each pixel's smooth normal,
+// w 2 (0: none, the guide keeps the flat one)
+RWTexture2D<float4> smooth_normal_out : register(u7);
 #include "trace_common.hlsli"
 
 // The GI census (Telemetry.GiCensus, the core's log): on every 8th pixel in x and y, by the kind of surface (facing up,
@@ -145,6 +154,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     // (smooth_normal_at), from just off the flat surface; one the smooth normal sends under it is mirrored back up
     float3 ns;
     const bool smooth = smooth_normal_at(p, n, ns);
+    if ((flags & 1024u) != 0u) smooth_normal_out[id.xy] = float4(ns, smooth ? 2.0 : 0.0);
     if ((flags & 128) != 0 && all((id.xy & 7u) == 0u)) {  // the census: how many get it
         InterlockedAdd(frame_counts[125], 1u);
         if (smooth) InterlockedAdd(frame_counts[126], 1u);

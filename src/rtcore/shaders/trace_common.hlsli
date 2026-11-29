@@ -441,16 +441,32 @@ bool smooth_normal_at(float3 p, float3 n, out float3 ns) {
     const uint page = g.x & 0xFFu;
     if (page >= 64u) return false;
     const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
-    if (head.x == 0xFFFFFFFFu || (head.x & 1u) == 0u) return false;
+    if (head.x == 0xFFFFFFFFu || (head.x & 3u) == 0u) return false;
     const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + q.CommittedGeometryIndex() * 8);
     const bool short_indices = (g.z & 0x80000000u) != 0;
     const uint ibase = g.z & 0x7FFFFFFFu;
     const uint k = geo.x + q.CommittedPrimitiveIndex() * 3;
     const uint i0 = index_at(page, ibase, short_indices, k), i1 = index_at(page, ibase, short_indices, k + 1),
                i2 = index_at(page, ibase, short_indices, k + 2);
-    const uint nBase = g.y + uv_offset(head.x) + 8;
-    const uint c0 = pages[NonUniformResourceIndex(page)].Load(nBase + i0 * 12), c1 = pages[NonUniformResourceIndex(page)].Load(nBase + i1 * 12),
-               c2 = pages[NonUniformResourceIndex(page)].Load(nBase + i2 * 12);
+    uint c0, c1, c2;
+    if ((head.x & 1u) != 0u) {  // a mesh's own
+        const uint nBase = g.y + uv_offset(head.x) + 8;
+        c0 = pages[NonUniformResourceIndex(page)].Load(nBase + i0 * 12);
+        c1 = pages[NonUniformResourceIndex(page)].Load(nBase + i1 * 12);
+        c2 = pages[NonUniformResourceIndex(page)].Load(nBase + i2 * 12);
+    } else {
+#ifdef RT_POSED_NORMALS
+        // OpenRFG (VOM): a skinned mesh's (bit 1): this instance's, posed this frame (skin.hlsl; gi_trace.hlsl posed_table)
+        if ((flags & 512u) == 0u) return false;
+        const uint at = posed_table.Load(q.CommittedInstanceID() * 4);
+        if (at == 0u) return false;
+        c0 = posed_normals.Load((at - 1u + i0) * 4);
+        c1 = posed_normals.Load((at - 1u + i1) * 4);
+        c2 = posed_normals.Load((at - 1u + i2) * 4);
+#else
+        return false;
+#endif
+    }
     const float3 n0 = float3(c0 & 0xFFu, (c0 >> 8) & 0xFFu, (c0 >> 16) & 0xFFu) / 127.5 - 1.0;
     const float3 n1 = float3(c1 & 0xFFu, (c1 >> 8) & 0xFFu, (c1 >> 16) & 0xFFu) / 127.5 - 1.0;
     const float3 n2 = float3(c2 & 0xFFu, (c2 >> 8) & 0xFFu, (c2 >> 16) & 0xFFu) / 127.5 - 1.0;

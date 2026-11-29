@@ -17,10 +17,10 @@ Texture2D<float4> material_textures[4096] : register(t0, space2);
 SamplerState material_sampler : register(s1);  // linear, wrapping
 
 // OpenRFG (VOM): a submesh header's texture coordinates (its x, all bits set: none): their offset from the positions
-// (256-aligned), and their stride, 12 bytes a vertex where the vertex normals sit beside them (bit 0: kMeshNormals,
-// scene.cpp), else 8
+// (256-aligned), and their stride, 12 bytes a vertex where the vertex normals sit beside them (kMeshNormals,
+// scene.cpp: bit 0 a mesh's own, bit 1 a skinned mesh's bind pose, posed for each instance), else 8
 uint uv_offset(uint hx) { return hx & ~0xFFu; }
-uint uv_stride(uint hx) { return (hx & 1u) != 0u ? 12u : 8u; }
+uint uv_stride(uint hx) { return (hx & 3u) != 0u ? 12u : 8u; }
 
 uint index_at(uint page, uint base, bool short_indices, uint k) {
     if (!short_indices) return pages[NonUniformResourceIndex(page)].Load(base + k * 4);

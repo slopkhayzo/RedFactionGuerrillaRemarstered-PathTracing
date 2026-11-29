@@ -327,9 +327,10 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     const MeshLayout l = mesh_layout(m.vertex_count, m.index_count, m.index_bytes, m.submesh_count, m.range_count, skinned, uv,
                                      normals_sent);
     // OpenRFG (VOM): the vertex normals go beside each vertex's texture coordinates (a 12-byte stride: float2, then the
-    // normal's unorm8 x, y, z), the header's offset (256-aligned) with bit 0 set (trace_common.hlsli uv_stride). Not
-    // for a skinned mesh yet: its normals would need its pose (the GI keeps the flat normal on it).
-    const bool normals = normals_sent && !skinned;
+    // normal's unorm8 x, y, z), the header's offset (256-aligned) with bit 0 set (materials.hlsli uv_stride), the GI
+    // reading them as they are (trace_common.hlsli smooth_normal_at); a skinned mesh's with bit 1 instead: the bind
+    // pose's, which skin.hlsl poses with each instance's palette into the frame's posed normals (skinning.h)
+    const bool normals = normals_sent;
     if (l.bytes != m.h.bytes || (m.index_bytes != 2 && m.index_bytes != 4) || !m.vertex_count || !m.submesh_count ||
         m.submesh_count > kMaxItems)
         return Added::Rejected;
@@ -371,7 +372,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     const uint64_t table_bytes = tables.size() * 4;
     const uint64_t uv_at = round256(pos_bytes) + round256(idx_bytes) + round256(skin_bytes) + round256(table_bytes);
     if (uv && uv_at < 0xFFFFFFFFull)
-        for (size_t h : headers) tables[h] = uint32_t(uv_at) | (normals ? 1u : 0u);
+        for (size_t h : headers) tables[h] = uint32_t(uv_at) | (normals ? (skinned ? 2u : 1u) : 0u);
     const uint64_t need = uv_at + round256(uv_bytes);
     if (need > upload_size_ / 2) return Added::Rejected;
     const uint64_t off = upload_alloc(need);
@@ -430,6 +431,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
         mesh.tables_at = mesh.skin_at + round256(skin_bytes);
         mesh.table_at = std::move(table_at);
         mesh.skinned = skinned;
+        mesh.uv_normals_at = normals ? uv_at : 0;  // OpenRFG (VOM)
         stats_.geo_bytes += int64_t(need);
         if (skinned) ++stats_.skinned_live;
     } else if (stats_.geo_full++ == 0) {
@@ -637,6 +639,7 @@ bool Scene::skin_view(uint32_t mesh_id, uint32_t submesh, SkinView* out) const {
     out->positions = base;
     out->indices = base + m.indices_at;
     out->skin = base + m.skin_at;
+    out->uv_normals = m.uv_normals_at ? base + m.uv_normals_at : 0;  // OpenRFG (VOM)
     out->vertex_count = m.vertex_count;
     out->index_count = m.index_count;
     out->index_bytes = m.index_bytes;

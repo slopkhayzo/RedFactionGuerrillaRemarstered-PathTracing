@@ -87,6 +87,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 n = cross(dy, dx);
     n = dot(n, n) > 1e-12 ? normalize(n) : -normalize(ray);
     if (dot(n, -p0) < 0.0) n = -n;
+    // OpenRFG (VOM): the smooth normal the GI's rays went round (gi_trace.hlsl wrote it here, w 2), so that Ray
+    // Reconstruction takes a low-poly mesh's polygons for the one surface they are
+    if ((flags & 1024u) != 0u) {
+        const float4 sn = rr_normal[id.xy];
+        if (sn.w == 2.0 && all(isfinite(sn.xyz))) n = sn.xyz;
+    }
     rr_depth[id.xy] = z0;
     rr_albedo[id.xy] = float4(1.0, 1.0, 1.0, 1.0);
     rr_normal[id.xy] = float4(n, 1.0);

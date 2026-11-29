@@ -64,6 +64,9 @@ public:
     // done: positions (float3), skin (4 bone indices, 4 weights a vertex), indices; the submesh's ranges.
     struct SkinView {
         D3D12_GPU_VIRTUAL_ADDRESS positions = 0, skin = 0, indices = 0;
+        // OpenRFG (VOM): the bind pose's vertex normals, in the texture coordinates' stream (12 bytes a vertex, the normal
+        // at 8: skin.hlsl poses them); 0: none
+        D3D12_GPU_VIRTUAL_ADDRESS uv_normals = 0;
         uint32_t vertex_count = 0, index_count = 0, index_bytes = 0;
         const rfgrt_scene::Range* ranges = nullptr;
         uint32_t range_count = 0;
@@ -117,6 +120,7 @@ public:
         uint64_t indices_at = 0, skin_at = 0, tables_at = 0;
         std::vector<uint32_t> table_at;
         bool skinned = false;
+        uint64_t uv_normals_at = 0;  // OpenRFG (VOM): the texture coordinates with the vertex normals beside them (0: none)
         uint32_t material_slot = 0xFFFFFFFFu;  // in the materials buffer (none: past kMaterialSlots)
     };
 
