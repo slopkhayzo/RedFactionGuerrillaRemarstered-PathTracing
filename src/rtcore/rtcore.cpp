@@ -34,6 +34,7 @@
 #include "glass_light_cs.h"    // g_glass_light_cs (dxc, cs_6_5)
 #include "glass_filter_cs.h"   // g_glass_filter_cs (dxc, cs_6_5)
 #include "sun_tint_cs.h"       // g_sun_tint_cs (dxc, cs_6_5)
+#include "view_tint_cs.h"      // g_view_tint_cs (dxc, cs_6_5)
 #include "fog_inject_cs.h"     // g_fog_inject_cs (dxc, cs_6_5)
 #include "fog_integrate_cs.h"  // g_fog_integrate_cs (dxc, cs_6_5)
 #include "fog_apply_cs.h"      // g_fog_apply_cs (dxc, cs_6_5)
@@ -372,6 +373,7 @@ struct FrameSet {
     ID3D12Resource* glass_refl_raw = nullptr;  // ours: that before glass_filter.hlsl's blur (RGBA32F)
     ID3D12Resource* glass_fog = nullptr;   // the plugin's: the fog in front of the clear glass (fog_apply.hlsl; null: none)
     ID3D12Resource* sun_tint = nullptr;    // the plugin's: the sun through clear glass (sun_tint.hlsl; null: none)
+    ID3D12Resource* view_tint = nullptr;   // OpenRFG64: the plugin's: what is seen through clear glass (view_tint.hlsl; null: none)
     ID3D12Resource* fog = nullptr;        // the plugin's: the volumetric fog in front of each pixel (null: none)
     ID3D12Resource* fog_vis[2] = {};      // ours: the froxels' sun and sky visibility over frames (fog_inject.hlsl), ping-pong
     ID3D12Resource* fog_ratio = nullptr;  // ours: the fog's light along each column of froxels (fog_integrate.hlsl)
@@ -480,13 +482,14 @@ float halton(uint32_t i, uint32_t base) {
 //   249           the sun through clear glass: its UAV (u7, sun_tint.hlsl)
 //   250           the fog in front of the clear glass: its UAV (u7, fog_apply.hlsl; a null view without it)
 //   251           what the clear glass reflects before its blur: glass_refl_raw's UAV (u7, glass_light.hlsl)
-//   251..         the materials' textures (scene.h, kMaxTextures: t0.. in space2), null until each arrives
+//   252           OpenRFG64: what is seen through clear glass: its UAV (u7, view_tint.hlsl)
+//   253..         the materials' textures (scene.h, kMaxTextures: t0.. in space2), null until each arrives
 constexpr UINT kTableCompare = 0, kTableTrace = 3, kTableTemporal = 6, kTableFilter = 16, kGeoPages = 24, kMaxGeoPages = 64,
                kTableGiTrace = 88, kTableGiTemporal = 94, kTableGiFilter = 106, kTableLights = 118, kTableReflTrace = 135,
                kTableReflTemporal = 141, kTableReflFilter = 153, kTableGiAtrous = 165, kTableRrGuides = 195,
                kTableRrFinalize = 200, kTableGlass = 206, kTableGlassFilter = 212, kTableFogInject = 218,
                kTableFogIntegrate = 230, kTableFogApply = 242, kTableGlassRefl = 248, kTableSunTint = 249, kTableGlassFog = 250,
-               kTableGlassReflRaw = 251, kTableTextures = 252,
+               kTableGlassReflRaw = 251, kTableViewTint = 252, kTableTextures = 253,
                kDescriptors = kTableTextures + rfgrt_scene::kMaxTextures;
 
 // The game's projection (rl_camera::m_projection_transform): row-vector (P23 = 1, P32 at [14]) or column-vector
@@ -660,6 +663,7 @@ int run(const RunParams& p) {
     ID3D12PipelineState* glassPso = nullptr;  // the glass's light (glass_light.hlsl), with the GI root signature
     ID3D12PipelineState* glassFilterPso = nullptr;  // and its filter (glass_filter.hlsl)
     ID3D12PipelineState* sunTintPso = nullptr;  // the sun through clear glass (sun_tint.hlsl, GI.WindowTint), the GI root signature
+    ID3D12PipelineState* viewTintPso = nullptr;  // OpenRFG64: what is seen through clear glass (view_tint.hlsl, GI.GlassTint)
     // the volumetric fog (fog_inject.hlsl, fog_integrate.hlsl, fog_apply.hlsl), with the GI root signature
     ID3D12PipelineState *fogInjectPso = nullptr, *fogIntegratePso = nullptr, *fogApplyPso = nullptr;
     // The world radiance cache (shaders/radiance_cache.hlsli): keys, this frame's sums, values; kCacheSlots each.
@@ -806,6 +810,14 @@ int run(const RunParams& p) {
                 logf("sun through clear glass: %s", sunTintPso ? "tinted by each pane's texel the ray crosses (GI.WindowTint; the lit "
                                                                  "shaders' t20)"
                                                                : "untinted (no pipeline)");
+            }
+            if (b->glass_tint > 0.0f) {
+                pd.CS = {g_view_tint_cs, sizeof(g_view_tint_cs)};
+                if (FAILED(dev->CreateComputePipelineState(&pd, IID_PPV_ARGS(&viewTintPso)))) viewTintPso = nullptr;
+                logf("glass: what is seen through clear glass %s (GI.GlassTint %.2f)",
+                     viewTintPso ? "takes the colour of each pane the view ray crosses (the plugin multiplies the lit scene by it)"
+                                 : "keeps its colour (no pipeline)",
+                     double(b->glass_tint));
             }
             if (glassPso && b->refl_glass)
                 logf("glass: the clear glass reflects (Reflections.Glass): a mirror ray off it, weighted by Schlick's Fresnel term "
@@ -1185,6 +1197,7 @@ int run(const RunParams& p) {
                 release(set.glass_refl_raw);
                 release(set.glass_fog);
                 release(set.sun_tint);
+                release(set.view_tint);
                 release(set.fog);
                 release(set.fog_vis[0]);
                 release(set.fog_vis[1]);
@@ -1223,6 +1236,11 @@ int run(const RunParams& p) {
                     if (SUCCEEDED(hr) && sunTintPso)
                         hr = dev->OpenSharedHandle(to_handle(b->sun_tint_handle), IID_PPV_ARGS(&set.sun_tint));
                     CloseHandle(to_handle(b->sun_tint_handle));
+                }
+                if (b->view_tint_handle) {
+                    if (SUCCEEDED(hr) && viewTintPso)
+                        hr = dev->OpenSharedHandle(to_handle(b->view_tint_handle), IID_PPV_ARGS(&set.view_tint));
+                    CloseHandle(to_handle(b->view_tint_handle));
                 }
                 if (b->fog_handle) {
                     if (SUCCEEDED(hr) && fogApplyPso) hr = dev->OpenSharedHandle(to_handle(b->fog_handle), IID_PPV_ARGS(&set.fog));
@@ -1424,6 +1442,10 @@ int run(const RunParams& p) {
                     if (set.sun_tint) {  // the sun through clear glass
                         const D3D12_UNORDERED_ACCESS_VIEW_DESC tintUav = uav_of(DXGI_FORMAT_R8G8B8A8_UNORM);
                         dev->CreateUnorderedAccessView(set.sun_tint, nullptr, &tintUav, at(kTableSunTint));
+                    }
+                    if (set.view_tint) {  // OpenRFG64: what is seen through clear glass
+                        const D3D12_UNORDERED_ACCESS_VIEW_DESC viewUav = uav_of(DXGI_FORMAT_R8G8B8A8_UNORM);
+                        dev->CreateUnorderedAccessView(set.view_tint, nullptr, &viewUav, at(kTableViewTint));
                     }
                     if (set.fog && set.fog_ratio) {  // the fog's passes: their 3D textures at t3 and u0, the depths around them
                         D3D12_SHADER_RESOURCE_VIEW_DESC visSrv3{};
@@ -1896,6 +1918,8 @@ int run(const RunParams& p) {
                 in[inCount++] = transition(set.glass_fog, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (set.sun_tint)
                 in[inCount++] = transition(set.sun_tint, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            if (set.view_tint)
+                in[inCount++] = transition(set.view_tint, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             if (set.fog) in[inCount++] = transition(set.fog, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             cl->ResourceBarrier(inCount, in);
             cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 2));
@@ -2101,6 +2125,7 @@ int run(const RunParams& p) {
                         g.fog[3] = fogSet ? b->fog_near : 0.0f;  // Fog.Near: the volumetric fog's (the game's keeps its start)
                         g.glass[0] = b->refl_glass_f0;
                         g.glass[2] = b->refl_blur_distance > 0.0f ? b->refl_blur_distance : 0.0f;  // glass_light's blur
+                        g.glass[3] = b->glass_tint;  // OpenRFG64: view_tint.hlsl's strength (GI.GlassTint)
                         {  // the game's cloud shadows: on the GI's hits', the fog's and the glass's sunlight (the direct
                            // sunlight gets them from the game's ClbTexture, into which the sun shadow is multiplied)
                             const uint32_t tex = h->cloud_texture;
@@ -2296,6 +2321,12 @@ int run(const RunParams& p) {
                             cl->SetPipelineState(sunTintPso);
                             cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
                             cl->SetComputeRootDescriptorTable(12, table(kTableSunTint));
+                            cl->Dispatch(gx, gy, 1);
+                        }
+                        if (viewTintPso && set.view_tint) {  // OpenRFG64: what is seen through clear glass, on the trace's bindings
+                            cl->SetPipelineState(viewTintPso);
+                            cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
+                            cl->SetComputeRootDescriptorTable(12, table(kTableViewTint));
                             cl->Dispatch(gx, gy, 1);
                         }
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 7));
@@ -2629,6 +2660,8 @@ int run(const RunParams& p) {
                 out[outCount++] = transition(set.glass_fog, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
             if (set.sun_tint)
                 out[outCount++] = transition(set.sun_tint, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
+            if (set.view_tint)
+                out[outCount++] = transition(set.view_tint, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
             if (set.fog) out[outCount++] = transition(set.fog, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
             cl->ResourceBarrier(outCount, out);
             cl->ResolveQueryData(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps), kStamps, readback, UINT64(k) * kReadback);
@@ -2927,6 +2960,8 @@ int run(const RunParams& p) {
     release(set.glass_fog);
     release(set.sun_tint);
     release(sunTintPso);
+    release(set.view_tint);
+    release(viewTintPso);
     release(glassPso);
     release(glassFilterPso);
     release(set.fog);

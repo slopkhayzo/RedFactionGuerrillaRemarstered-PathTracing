@@ -30,9 +30,12 @@ void on_render(uint8_t* renderer, uint8_t* scene);
 void on_seam(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint32_t width, uint32_t height, ID3D11ShaderResourceView* core_irradiance,
              ID3D11ShaderResourceView* core_reflection, ID3D11ShaderResourceView* core_glass,
              ID3D11ShaderResourceView* core_glass_refl, ID3D11ShaderResourceView* core_fog, ID3D11ShaderResourceView* core_sun_tint,
-             ID3D11ShaderResourceView* core_glass_fog);
+             ID3D11ShaderResourceView* core_glass_fog, ID3D11ShaderResourceView* core_view_tint);
+// `core_view_tint` (OpenRFG64, GI.GlassTint): what the clear glass in front of each pixel does to its colour, this frame's
+// only; multiplied into the lit scene at on_lit. Null: the game's look through the glass.
 // rl_scene_renderer::render_lighting_passes' end (scene thread): the lit opaque scene, copied for the core's GI rays;
-// then the volumetric fog over it (t18 unbound: what is drawn after keeps the game's fog, but for the plain glass: t21).
+// then the glass's tint (OpenRFG64) and the volumetric fog over it (t18 unbound: what is drawn after keeps the game's
+// fog, but for the plain glass: t21).
 void on_lit(uint8_t* scene_renderer, uint8_t* renderer);
 // From the shader hooks: the patched bytecode of a lit base pass (false: create it as it is).
 bool patch_pixel_shader(const void* code, size_t size, std::vector<uint8_t>* out);

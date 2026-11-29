@@ -172,6 +172,10 @@ void init() {
     link.refl_glass_f0 = float(cfg.refl_glass_f0 < 0.0 ? 0.0 : cfg.refl_glass_f0 > 1.0 ? 1.0 : cfg.refl_glass_f0);
     link.frosted_glass = cfg.gi_frosted_glass;
     link.window_tint = cfg.gi_window_tint && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
+    // OpenRFG64 GI.GlassTint: with the glass's light (its pipeline sets the panes up) and the GI's view (gi::on_lit)
+    link.glass_tint = cfg.gi_glass && cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_mode == rfgrt_ipc::kModeSunShadows
+                          ? float(cfg.gi_glass_tint < 0.0 ? 0.0 : cfg.gi_glass_tint > 1.0 ? 1.0 : cfg.gi_glass_tint)
+                          : 0.0f;
     link.tlas_fast_trace = cfg.tlas_fast_trace;
     link.dred = cfg.host_dred;
     link.gi_clamp = float(cfg.gi_clamp > 0.0 ? cfg.gi_clamp : 0.0);  // OpenRFG64 GI.Clamp

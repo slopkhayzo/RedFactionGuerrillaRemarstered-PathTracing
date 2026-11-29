@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 39;  // 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light
+constexpr uint32_t kVersion = 40;  // 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -90,6 +90,9 @@ struct Block {
                                 // front of each pixel (fog_apply.hlsl: rgb what it scatters toward the camera, a what of the
                                 // glass's light gets through; 0 where no glass), the core writes with the fog, the patched
                                 // glass shader reads at t21 (0: none)
+    // OpenRFG64: Texture2D R8G8B8A8_UNORM: what the clear glass between the camera and each pixel's surface does to its
+    // colour (view_tint.hlsl: rgb, 1 without glass; a 1), the core writes, the plugin multiplies the lit scene by (0: none)
+    uint64_t view_tint_handle;
     // Texture2D R8G8_UNORM each: the shadow masks of the dynamic lights a frame scene lists (frame_scene.h Light::mask),
     // G the light's visibility, R 1; the plugin binds each at t15 for its light's pass (0: no such mask).
     uint64_t light_mask_handles[kMaxLightMasks];
@@ -173,6 +176,8 @@ struct Block {
     // shader, no material map), where neither the game's colour nor the radiance cache has it
     float terrain_albedo[3];
     int32_t window_tint;  // GI.WindowTint: the clear glass tints the sun's light through it (sun_tint.hlsl)
+    // OpenRFG64 GI.GlassTint: how much what is seen through clear glass takes the panes' colour (view_tint.hlsl; 0: none)
+    float glass_tint;
     // OpenRFG64 GI.Clamp: the most luminance a single GI or reflection ray brings back (0: no limit); the rare ray that
     // meets a small bright emitter otherwise flickers as a firefly through the denoiser
     float gi_clamp;

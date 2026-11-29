@@ -59,6 +59,9 @@ bool g_glass_fog = false;  // Fog.Glass (with the glass's light and the volumetr
 float g_glass_opacity = 1.0f;  // Reflections.GlassOpacity (with the clear glass's reflections; patch/glass.h)
 std::atomic<ID3D11ShaderResourceView*> g_bind_tint{nullptr};  // the sun through clear glass (t20; null: read as 0, the game's sun)
 bool g_tint = false;  // GI.WindowTint
+// OpenRFG64 GI.GlassTint: what is seen through clear glass (the core's view_tint), multiplied into the lit scene at on_lit
+std::atomic<ID3D11ShaderResourceView*> g_bind_view_tint{nullptr};
+uint64_t g_view_tinted = 0, g_view_tint_size_differs = 0;
 std::atomic<uint32_t> g_tint_patched{0}, g_tint_unsupported{0};
 bool g_glass_refl_shown = true;  // Test.GlassReflectionsAt toggles it
 size_t g_glass_refl_next = 0;    // the next of its seconds
@@ -225,9 +228,12 @@ void on_render(uint8_t* renderer, uint8_t* scene) {
 void on_seam(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint32_t width, uint32_t height, ID3D11ShaderResourceView* core_irradiance,
              ID3D11ShaderResourceView* core_reflection, ID3D11ShaderResourceView* core_glass,
              ID3D11ShaderResourceView* core_glass_refl, ID3D11ShaderResourceView* core_fog,
-             ID3D11ShaderResourceView* core_sun_tint, ID3D11ShaderResourceView* core_glass_fog) {
+             ID3D11ShaderResourceView* core_sun_tint, ID3D11ShaderResourceView* core_glass_fog,
+             ID3D11ShaderResourceView* core_view_tint) {
     if (!g_on || !dev || !ctx || !width || !height) return;
     ++g_seams;
+    // OpenRFG64: the glass's tint for this frame's on_lit (with the core's light only; GI.Debug's fills: none)
+    g_bind_view_tint.store(g_glass && core_irradiance && g_cfg.gi_debug == 0 ? core_view_tint : nullptr, std::memory_order_release);
     // The next frame's lit passes get the fog at t18 (armed here, after this frame's recording ended, and at render()'s
     // start, whichever the scene thread's next recording follows; disarmed at the end of its lighting passes). The
     // core's fog only with its irradiance (the patched shaders leave the game's fog out only where it is there).
@@ -335,6 +341,29 @@ void on_lit(uint8_t* scene_renderer, uint8_t* renderer) {
         // the lit colour for the rays' hits first: without the fog (the patched shaders left the game's out where the
         // core's is)
         if (link.capture_radiance(ctx, tex, seam::frame_rendering())) ++g_captured;
+        // OpenRFG64: what is seen through clear glass takes its colour (GI.GlassTint), after that copy (the rays never see
+        // it: no feedback into the GI and the reflections) and before the fog (the fog in front of the glass untinted).
+        // Taken once: a second on_lit in the frame must not multiply again.
+        ID3D11ShaderResourceView* vt =
+            main_scene(scene_renderer) ? g_bind_view_tint.exchange(nullptr, std::memory_order_acq_rel) : nullptr;
+        if (vt) {
+            D3D11_TEXTURE2D_DESC td{}, vd{};
+            tex->GetDesc(&td);
+            ID3D11Resource* vr = nullptr;
+            vt->GetResource(&vr);
+            ID3D11Texture2D* vtex = nullptr;
+            if (vr && SUCCEEDED(vr->QueryInterface(IID_PPV_ARGS(&vtex)))) {
+                vtex->GetDesc(&vd);
+                vtex->Release();
+            }
+            if (vr) vr->Release();
+            if (vd.Width == td.Width && vd.Height == td.Height) {
+                if (seam::composite_tint(ctx, rtv, td.Width, td.Height, vt)) ++g_view_tinted;
+            } else if (g_view_tint_size_differs++ < 4) {
+                LOG("gi: the glass's tint (%ux%u) is not the lit scene's size (%ux%u): not applied", vd.Width, vd.Height, td.Width,
+                    td.Height);
+            }
+        }
         ID3D11ShaderResourceView* f = fog ? g_bind_fog.load(std::memory_order_acquire) : nullptr;
         if (f) {
             D3D11_TEXTURE2D_DESC td{}, fd{};
@@ -530,6 +559,9 @@ void report(bool) {
     if (g_tint)
         LOG("gi: the sun's light tinted by the clear glass it crosses (t%u) in %u shaders (%u not patched)", sun_tint::kSunTintSlot,
             g_tint_patched.load(), g_tint_unsupported.load());
+    if (g_glass && g_cfg.gi_glass_tint > 0.0)
+        LOG("gi: what is seen through clear glass took its colour (GI.GlassTint %g) in %llu frames", g_cfg.gi_glass_tint,
+            static_cast<unsigned long long>(g_view_tinted));
     if (g_rim)
         LOG("gi: the characters' cloth's rim light times %g where the path tracer lights it (GI.RimLight) in %u shaders (%u not "
             "patched)", double(g_rim_scale), g_rim_patched.load(), g_rim_unsupported.load());

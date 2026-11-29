@@ -32,5 +32,9 @@ void gpu_frame_end();
 // where the fog is not the core's) blended over the lit scene in `target` (w x h): the scene's colour times a plus rgb.
 // Recorded on `ctx` (the scene thread's), its state put back after.
 void composite_fog(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, uint32_t w, uint32_t h, ID3D11ShaderResourceView* fog);
+// OpenRFG64: what the clear glass in front of each pixel does to its colour (GI.GlassTint: the core's view_tint, rgb, 1
+// without glass) multiplied into the lit scene in `target` (w x h), before the glass is drawn over it. As composite_fog.
+// False when nothing was drawn.
+bool composite_tint(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* target, uint32_t w, uint32_t h, ID3D11ShaderResourceView* tint);
 
 }  // namespace seam
