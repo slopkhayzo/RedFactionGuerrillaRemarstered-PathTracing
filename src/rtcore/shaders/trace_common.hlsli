@@ -75,10 +75,12 @@ static const float PI = 3.14159265;
 // OpenRFG64 GI.Clamp (terrain.w): the radiance one GI or reflection ray brings back, scaled down to at most this
 // luminance (0: as traced). A small bright emitter met by one ray in thousands lit its pixel for a frame: fireflies the
 // denoiser smeared into flicker, and the eye's adaptation followed them.
+// OpenRFG (VOM): by its brightest channel, not its luminance: a saturated colour's (Mars' red ground's) red passed a
+// luminance of GI.Clamp at several times that, so a red feedback loop could climb that far before being stopped.
 float3 ray_clamp(float3 l) {
     if (!all(isfinite(l))) return float3(0.0, 0.0, 0.0);
-    const float y = dot(l, float3(0.2126, 0.7152, 0.0722));
-    return terrain.w > 0.0 && y > terrain.w ? l * (terrain.w / y) : l;
+    const float top = max(l.r, max(l.g, l.b));
+    return terrain.w > 0.0 && top > terrain.w ? l * (terrain.w / top) : l;
 }
 
 // The game's fog's transmittance from the camera to a point v away from it (render-offset space, y up; fog_common.hlsli):
@@ -756,10 +758,47 @@ float shade_bounce_scale(float mean) {
 // the last ones), and the floors above, set by the texture's MEAN, gave a texel brighter than that mean (or a dark
 // texture's glow) a round trip above 1: bright spots growing while watched, up to GI.Clamp. At most kBounceGainMost, the
 // light is under 1% of itself after kMaxBounces of them (0.01^(1/12)): 12 bounces at most in effect.
+// OpenRFG (VOM): per channel, by the albedo's brightest one, not its luminance: a saturated colour's brightest channel
+// passes on its luminance's gain times their ratio (up to 4.7 for a pure red), so its red went round above 1 while its
+// luminance stayed in bounds.
 static const float kMaxBounces = 12.0;
 static const float kBounceGainMost = 0.681;
 float bounce_gain_most(float3 albedo) {
-    return kBounceGainMost / max(dot(albedo, float3(0.2126, 0.7152, 0.0722)) * max(gi2.x, 1e-3), 1e-4);
+    const float top = max(albedo.r, max(albedo.g, albedo.b));
+    return kBounceGainMost / max(top * max(gi2.x, 1e-3), 1e-4);
+}
+
+// OpenRFG (VOM): what the game draws is not always the albedo the core has for it: the terrain has one for the whole
+// world (GI.TerrainAlbedo: the ground at Parker's safehouse draws about 1.4 times it, the GI census's lit colour over the
+// sun), a material its diffuse map (the game's shaders add detail maps and blends). A round trip through the drawn colour
+// passes on its true albedo times the scale: capped as if that albedo might be this many times the core's, each
+// channel's round trip stays below 1 up to that far off over kBounceGainMost (the terrain's: 2.2 times; the ground and a
+// canopy over it glowed ever redder at 0.97-1.02 without it). (2 for the terrain darkened an overhang's deepest shade by
+// a third.)
+static const float kAlbedoDoubtTerrain = 1.5;
+static const float kAlbedoDoubtMaterial = 1.25;
+
+// The light leaving a hit the game drew (`seen`: its drawn colour's radiance in the previous frame, or the radiance
+// cache's; `hp`: the hit, just off its surface): all of it at the shade floor's scale (GI.ShadeBounceAlbedo), capped
+// with the albedo's doubt (it is fed back: it holds the GI's own light of the frames before); and for a sunlit hit, the
+// sun's own light there (sun_at: a shadow ray and the clouds, nothing fed back) taken up to the sun floor's
+// (GI.SunBounceAlbedo) at the core's albedo's brightness, in the hue the game drew the hit in (the core's can be off in
+// it: the terrain's single albedo is redder than some maps' ground; a sunlit hit's drawn colour is mostly the sun on its
+// own albedo). An overhang's floor keeps the whole bounce of the sunlit ground beside it; the light that goes round and
+// round passes on less than it got.
+float3 bounced_light(float3 seen, float3 hp, Surface s) {
+    const float3 lw = float3(0.2126, 0.7152, 0.0722);
+    const float mean = dot(s.mean, lw);
+    const float doubt = s.known ? kAlbedoDoubtMaterial : kAlbedoDoubtTerrain;
+    const float shaded = min(shade_bounce_scale(mean), bounce_gain_most(s.albedo * doubt));
+    float3 l = seen * shaded;
+    const float sunlit = min(sun_bounce_scale(mean), bounce_gain_most(s.albedo));
+    if (sunlit > shaded && sun.w != 0.0) {
+        const float y = dot(seen, lw);
+        const float3 hue = y > 1e-6 ? seen / y : s.albedo / max(dot(s.albedo, lw), 1e-6);
+        l += hue * (dot(s.albedo, lw) * (sunlit - shaded) / PI * dot(sun_at(hp, s.n), lw));
+    }
+    return l;
 }
 
 // OpenRFG64: the reflections' lobe exponent of the material a ray hit (its Specular_Power x Reflections.GlossScale,
@@ -777,20 +816,6 @@ float material_gloss(uint instance, uint geometry, float fallback) {
     return exp2(float(code) / 16.0);
 }
 
-// The scale for a hit the game drew (or the radiance cache holds): its material first (no ray when both floors give it
-// the same, as for a material bright enough), then whether the sun reaches it (without a sun, everything is in shade).
-// OpenRFG64: and never past bounce_gain_most for the texel hit (s: hit_surface's).
-float bounce_scale(float3 hp, float3 dir, float t, Surface s) {
-    const float most = bounce_gain_most(s.albedo);
-    if (gi2.z <= 0.0 && gi2.w <= 0.0) return min(1.0, most);
-    const float mean = dot(s.mean, float3(0.2126, 0.7152, 0.0722));
-    const float sunlit = min(sun_bounce_scale(mean), most), shaded = min(shade_bounce_scale(mean), most);
-    if (sunlit == shaded) return sunlit;
-    // (under a cloud's shadow the drawn colour is in shade already: the scale goes the same way)
-    return sun.w != 0.0 && lit_toward(hp - dir * (0.02 + 0.002 * t), normalize(sun.xyz)) ? lerp(shaded, sunlit, cloud_vis(hp))
-                                                                                         : shaded;
-}
-
 float3 shade_hit(float3 origin, float3 dir, float t, uint instance, uint geometry, uint primitive, float2 bary, float3x4 to_world,
                  uint seed) {
     if (hit_translucent(instance, geometry))
@@ -798,12 +823,12 @@ float3 shade_hit(float3 origin, float3 dir, float t, uint instance, uint geometr
     // (OpenRFG64: its albedo first, for the bounce's cap)
     const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t);
     float3 seen;
+    const float3 hp = origin + dir * t + s.n * (0.02 + 0.002 * t);
     if (seen_radiance(origin + dir * t, seen))
-        return seen * bounce_scale(origin + dir * t, dir, t, s);
+        return bounced_light(seen, hp, s);
     const float3 nh = hit_normal(instance, geometry, primitive, to_world, dir);
     if (cache_radiance(origin + dir * t, nh, seen))  // seen before, out of view now
-        return seen * bounce_scale(origin + dir * t, dir, t, s);
-    const float3 hp = origin + dir * t + s.n * (0.02 + 0.002 * t);
+        return bounced_light(seen, hp, s);
     const float mean = dot(s.mean, float3(0.2126, 0.7152, 0.0722));
     const float most = bounce_gain_most(s.albedo);
     float3 e = sun_at(hp, s.n) * min(sun_bounce_scale(mean), most);  // the sun's light (0 in shade), then the rest of it in shade's
