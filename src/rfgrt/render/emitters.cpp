@@ -244,6 +244,11 @@ extern "C" __declspec(dllexport) void rfgrt_add_emitter(const float* position, c
     rfgrt_add_emitter_textured(position, color, radius, range, key, -1);
 }
 
+// OpenRFG (VOM): whether the glowing things light the rays now (GI.Emitters, path tracing on): the game then leaves the
+// own lights of the effects they light off (vfx_effect.cpp), or a fire or a weld would be lit twice, the second time by
+// the game's light pass with a hard shadow.
+extern "C" __declspec(dllexport) int rfgrt_emitters_on() { return emitters::enabled() && active::on() ? 1 : 0; }
+
 // OpenRFG64: the same with the texture it is drawn with (a corona's bitmap handle: its hue tints the light), -1 none.
 extern "C" __declspec(dllexport) void rfgrt_add_emitter_textured(const float* position, const float* color, float radius,
                                                                  float range, const void* key, int bitmap) {
