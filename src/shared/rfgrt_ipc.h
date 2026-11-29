@@ -135,7 +135,8 @@ struct Block {
     float gi_screen_light;
     // OpenRFG64: 1 while the game is paused (game_is_paused: its menu, a quick pause), written by the plugin before each
     // frame's fence A: the core then runs none of its passes for the frame and leaves its outputs as they were (the
-    // camera and the world stand still). Was the padding that kept the fields after in place.
+    // camera and the world stand still). Was the padding that kept the fields after in place. 2: F11's vanilla view, idled
+    // the same way; the camera moves meanwhile, so the core starts its histories anew when it ends.
     volatile int32_t game_paused;
     // Reflections (Reflections.*): on, the rays' length (m), the lobe's exponent, the most frames averaged, the filter.
     int32_t refl_enabled;

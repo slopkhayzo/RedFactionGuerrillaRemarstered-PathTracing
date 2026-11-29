@@ -295,8 +295,12 @@ void fill_sky(rfgrt_frame::SlotHeader* h) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return;
     }
-    for (float v : c)
+    float sum = 0.0f;
+    for (float v : c) {
         if (!std::isfinite(v) || v < 0.0f || v > 1e4f) return;
+        sum += v;
+    }
+    if (sum <= 0.0f) return;  // all black: the game has no time of day loaded yet (main menu)
     memcpy(h->sky_colors, c, sizeof(c));
     h->sky_valid = 1;
 }

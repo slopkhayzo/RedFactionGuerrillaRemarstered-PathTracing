@@ -1085,6 +1085,7 @@ int run(const RunParams& p) {
     ULONGLONG lastLog = GetTickCount64();
     uint64_t torn = 0, skippedNoSet = 0;
     bool pausedNow = false;      // OpenRFG64: the game paused (Block::game_paused): frames answered without passes
+    bool pausedVanilla = false;  // OpenRFG64: that pause was F11's vanilla view (game_paused 2): the histories go after it
     uint64_t pausedFrames = 0;
     bool lost = false;
     while (!b->stop && peer_alive(p)) {
@@ -1566,8 +1567,11 @@ int run(const RunParams& p) {
         if (next && b->game_paused && historyValid && set.generation != 0 && rfgrt_ipc::load64(&b->plugin_frame) < next) {
             next = 0;  // not reached yet: idle below until it is (a published scene or 2 ms)
         } else if (next && b->game_paused && historyValid && set.generation != 0) {
-            if (!pausedNow) logf("paused: the game is paused; no passes until it goes on (frame %lld)", static_cast<long long>(next));
+            if (!pausedNow)
+                logf("paused: %s; no passes until it goes on (frame %lld)",
+                     b->game_paused == 2 ? "F11 shows the game's own lighting" : "the game is paused", static_cast<long long>(next));
             pausedNow = true;
+            if (b->game_paused == 2) pausedVanilla = true;
             ++pausedFrames;
             queue->Wait(fenceA, UINT64(next));
             queue->Signal(fenceB, UINT64(next));
@@ -1580,6 +1584,13 @@ int run(const RunParams& p) {
                  static_cast<long long>(next));
             pausedNow = false;
             pausedFrames = 0;
+            // F11's view: the camera and the world moved on meanwhile, so the last outputs no longer line up with the
+            // view; reprojected, they would smear for a moment. The histories start anew instead.
+            if (pausedVanilla) {
+                historyValid = false;
+                fogHistory = false;
+                pausedVanilla = false;
+            }
         }
         // The ring slot must be free: its last frame done.
         if (next && slotFrame[k] && done < UINT64(slotFrame[k])) {

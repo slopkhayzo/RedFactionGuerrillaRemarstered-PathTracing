@@ -577,8 +577,10 @@ bool host_frame(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint8_t* scene, ID3
     // frame's fence A
     textures::on_seam(dev, ctx, n, rfgrt_ipc::load64(&link.block()->host_submitted));
     // OpenRFG64: while the game is paused (game_is_paused: Game_paused_count > 0) the core runs no passes and leaves its
-    // outputs as they were (rtcore.cpp); 0 where the plugin has no address for the count (the retail builds)
-    link.block()->game_paused = rfg::rva::Game_paused_count && rfg::global<volatile int>(rfg::rva::Game_paused_count) > 0 ? 1 : 0;
+    // outputs as they were (rtcore.cpp); 0 where the plugin has no address for the count (the retail builds). F11's vanilla
+    // view (g_vanilla) idles it the same way, as 2: nothing of the core is shown, so its passes were GPU time for nothing.
+    const bool game_paused = rfg::rva::Game_paused_count && rfg::global<volatile int>(rfg::rva::Game_paused_count) > 0;
+    link.block()->game_paused = game_paused ? 1 : g_vanilla ? 2 : 0;
     ctx4->Signal(link.fence_a(), UINT64(n));
     ctx->Flush();  // the signal reaches the GPU now, so the core's queued work can start
     rfgrt_ipc::Block* b = link.block();
