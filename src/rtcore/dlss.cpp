@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cwchar>
 
 #if defined(RFGRT_DLSS)
 #include <nvsdk_ngx.h>
@@ -32,6 +33,12 @@ struct State {
     // render_size's last answer
     unsigned size_out_width = 0, size_out_height = 0, size_width = 0, size_height = 0;
     int size_mode = -1;
+    // OpenRFG64: what initialize was given, to bring NGX up again when another user of it in the process (Streamline's
+    // DLSS-G plugin probing its requirements) shut it down under us: our first create then fails with NotInitialized
+    ID3D12Device* device = nullptr;
+    wchar_t runtime_dir[MAX_PATH] = {};  // (copies: the core's are on its stack)
+    wchar_t data_dir[MAX_PATH] = {};
+    int reinits = 0;
 } s;
 
 NVSDK_NGX_PerfQuality_Value quality_value(int mode) {
@@ -64,14 +71,11 @@ void NVSDK_CONV ngx_log(const char* message, NVSDK_NGX_Logging_Level, NVSDK_NGX_
     logf("NGX: %s", line);
 }
 
-}  // namespace
-
-bool built() { return true; }
-
-bool initialize(ID3D12Device* device, const wchar_t* runtime_dir, const wchar_t* data_dir, LogFn log) {
-    if (s.initialized) return s.available;
-    s.initialized = true;
-    s.log = log;
+// NGX on s.device: true when Ray Reconstruction is available
+bool init_ngx() {
+    const wchar_t* runtime_dir = s.runtime_dir;
+    const wchar_t* data_dir = s.data_dir;
+    ID3D12Device* device = s.device;
     const wchar_t* paths[] = {runtime_dir};
     NVSDK_NGX_FeatureCommonInfo info{};
     info.PathListInfo.Path = paths;
@@ -110,6 +114,20 @@ bool initialize(ID3D12Device* device, const wchar_t* runtime_dir, const wchar_t*
     s.available = true;
     logf("DLSS: Ray Reconstruction available (its runtime next to rfgrt_host.exe)");
     return true;
+}
+
+}  // namespace
+
+bool built() { return true; }
+
+bool initialize(ID3D12Device* device, const wchar_t* runtime_dir, const wchar_t* data_dir, LogFn log) {
+    if (s.initialized) return s.available;
+    s.initialized = true;
+    s.log = log;
+    s.device = device;
+    wcsncpy_s(s.runtime_dir, runtime_dir ? runtime_dir : L"", _TRUNCATE);
+    wcsncpy_s(s.data_dir, data_dir ? data_dir : L"", _TRUNCATE);
+    return init_ngx();
 }
 
 const char* mode_name(int mode) {
@@ -167,7 +185,16 @@ bool evaluate(ID3D12GraphicsCommandList* list, const Inputs& in) {
         create.InFeatureCreateFlags =
             NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_AutoExposure;
         create.InEnableOutputSubrects = false;
-        const NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSSD_EXT(list, 1, 1, &s.feature, s.parameters, &create);
+        NVSDK_NGX_Result r = NGX_D3D12_CREATE_DLSSD_EXT(list, 1, 1, &s.feature, s.parameters, &create);
+        if (r == NVSDK_NGX_Result_FAIL_NotInitialized && s.reinits < 2) {
+            // OpenRFG64: NGX was shut down under us (Streamline's DLSS-G plugin, when it loaded after our start): up again,
+            // its parameters anew (the old ones went with it), and the feature asked for again
+            ++s.reinits;
+            s.parameters = nullptr;
+            s.feature = nullptr;
+            logf("DLSS: NGX was shut down by another user in the process (0x%08X): starting it again", static_cast<unsigned>(r));
+            if (init_ngx()) r = NGX_D3D12_CREATE_DLSSD_EXT(list, 1, 1, &s.feature, s.parameters, &create);
+        }
         if (NVSDK_NGX_FAILED(r) || !s.feature) {
             logf("DLSS: Ray Reconstruction could not be created at %ux%u to %ux%u (%s, 0x%08X): the GI's own denoiser runs",
                  in.width, in.height, in.out_width, in.out_height, mode_name(in.mode), static_cast<unsigned>(r));
@@ -220,7 +247,8 @@ void shutdown() {
     s.feature = nullptr;
     if (s.parameters) NVSDK_NGX_D3D12_DestroyParameters(s.parameters);
     s.parameters = nullptr;
-    if (s.initialized && s.available) NVSDK_NGX_D3D12_Shutdown1(nullptr);
+    // (our device's NGX only: nullptr shuts it down for every device in the process, Streamline's too)
+    if (s.initialized && s.available && s.device) NVSDK_NGX_D3D12_Shutdown1(s.device);
     s = State{};  // a core started later (path tracing switched on again) initializes NGX again
 }
 
