@@ -11,6 +11,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "core/config.h"
@@ -902,6 +903,7 @@ struct Stats {
     uint64_t kinds[8] = {};
     uint64_t buildings_reused = 0, buildings_remade = 0;
     uint64_t skirts = 0, vehicles = 0;  // terrain skirts left out; deformable (vehicle) instances traced
+    uint64_t stitch_roots = 0;          // OpenRFG64: the blend skirts' root meshes left out (below)
     uint64_t glass = 0, glass_maps = 0;  // instances drawing transparent materials; material maps read for that
     uint64_t lit_taken = 0, lit_differ = 0, fog_off_read = 0;  // the lit passes' constants used; render()'s renderer held
                                                                // others (and the fog off) at the snapshot
@@ -932,9 +934,9 @@ void log_stats(Stats st) {
         LOG("instances: over the cap (%u): %.0f a scene left out for being farthest, beyond %.0f m on average, in %llu of %llu scenes",
             g_cap_logged, double(st.culled) / double(st.cut_frames), st.cut_m / double(st.cut_frames),
             static_cast<unsigned long long>(st.cut_frames), static_cast<unsigned long long>(st.snapshots));
-    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f; left out by class: %s; by the "
-        "class of what they draw (not an rl_mesh): %s",
-        double(st.vehicles) / f, double(st.skirts) / f, st.other_classes.describe(f).c_str(),
+    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f (and their blend skirts' root "
+        "meshes %.1f); left out by class: %s; by the class of what they draw (not an rl_mesh): %s",
+        double(st.vehicles) / f, double(st.skirts) / f, double(st.stitch_roots) / f, st.other_classes.describe(f).c_str(),
         st.other_renderables.describe(f).c_str());
     LOG("instances: per scene: %.1f instances draw transparent materials (glass: rays go through those), %.2f material maps "
         "read for that; so far %llu vehicles' maps and %llu others all transparent (objects that fade) read, their glass "
@@ -1110,7 +1112,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     uint32_t n = 0, dropped = 0;
     uint32_t counts[8] = {};
     uint64_t no_mesh = 0, other_renderable = 0, other_class = 0, stale = 0, hidden = 0, faded = 0;
-    uint64_t reused = 0, remade = 0, skirts = 0, vehicles = 0, glassy = 0;
+    uint64_t reused = 0, remade = 0, skirts = 0, vehicles = 0, glassy = 0, stitch_roots = 0;
     ++g_glass_scene;
     g_glass_reads = 0;
     if (g_vehicle_glass_next < g_vehicle_glass_at.size() &&
@@ -1172,6 +1174,16 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
         std::lock_guard<std::mutex> lock(g_mutex);
         auto ids = geometry::lock_ids();
         registered = g_instances.size();
+        // OpenRFG64: a stitch piece's blend skirt (rl_skirt_mesh_instance with blending, game_render_terrain_create_stitched_
+        // piece) has a root mesh instance, the chunk's skirt submesh in the chunk's material, that the game draws and then
+        // covers with the terrain's material blended over it (rl_skirt_mesh_instance::render): the rays met the root
+        // alone, pale jagged strips along the roads' sides in windows. Left out with the skirts: the terrain under it.
+        static std::unordered_set<const uint8_t*> roots;
+        roots.clear();
+        if (g_class.skirt_instance)
+            for (const auto& [inst, sc] : g_instances)
+                if (sc == scene && rfg::field<uint32_t>(inst, rfg::off::BaseObject_leafClassId) == g_class.skirt_instance)
+                    if (const uint8_t* root = rfg::field<const uint8_t*>(inst, rfg::off::SkirtInstance_root)) roots.insert(root);
         for (const auto& [inst, sc] : g_instances) {
             if (sc != scene) continue;
             if (rfg::field<uint8_t*>(inst, rfg::off::SceneEntity_scene) != scene) {
@@ -1265,6 +1277,10 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
             // of shadow across the slopes).
             if (cls == g_class.skirt_instance) {
                 ++skirts;
+                continue;
+            }
+            if (cls == g_class.mesh_instance && roots.count(inst)) {
+                ++stitch_roots;
                 continue;
             }
             if (cls == g_class.mesh_instance || cls == g_class.skin_instance) {
@@ -1464,6 +1480,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     g_stats.other_renderable += other_renderable;
     g_stats.other_class += other_class;
     g_stats.skirts += skirts;
+    g_stats.stitch_roots += stitch_roots;
     g_stats.vehicles += vehicles;
     g_stats.glass += glassy;
     g_stats.glass_maps += g_glass_reads;

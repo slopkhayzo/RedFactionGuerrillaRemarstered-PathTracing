@@ -193,6 +193,7 @@ inline ::openrfg64::Name kOpenRFG64Names[] = {
     {&off::MeshInstance_submeshIndex, 'm', "rl_mesh_instance", "m_submesh_index", nullptr, nullptr, 0},
     {&off::HeightMesh_subMeshIndex, 'm', "rl_height_mesh_instance", "m_sub_mesh_index", nullptr, nullptr, 0},
     {&off::HeightMesh_targetPosition, 'm', "rl_height_mesh_instance", "m_target_position", nullptr, nullptr, 0},
+    {&off::SkirtInstance_root, 'm', "rl_skirt_mesh_instance", "m_pRootMeshInstance", nullptr, nullptr, 0},
     {&off::Instance_parameters, 'm', "rl_renderable_instance", "m_instance_parameters", nullptr, nullptr, 0},
     {&off::Compound_subInstances, 'm', "rl_compound_mesh_instance", "m_sub_instances", nullptr, nullptr, 0},
     {&off::Compound_numSubInstances, 'm', "rl_compound_mesh_instance", "m_num_sub_instances", nullptr, nullptr, 0},

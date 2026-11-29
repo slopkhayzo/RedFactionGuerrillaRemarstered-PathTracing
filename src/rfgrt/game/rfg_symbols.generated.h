@@ -239,6 +239,7 @@ inline uint32_t Instance_renderable = 0xEC;  // rl_renderable_instance::m_render
 inline uint32_t MeshInstance_submeshIndex = 0x114;  // rl_mesh_instance::m_submesh_index: uint
 inline uint32_t HeightMesh_subMeshIndex = 0x114;  // rl_height_mesh_instance::m_sub_mesh_index: int
 inline uint32_t HeightMesh_targetPosition = 0x118;  // rl_height_mesh_instance::m_target_position: vector
+inline uint32_t SkirtInstance_root = 0x128;  // rl_skirt_mesh_instance::m_pRootMeshInstance: rl_mesh_instance*
 inline uint32_t Instance_parameters = 0xD0;  // rl_renderable_instance::m_instance_parameters: vector4
 inline uint32_t Compound_subInstances = 0x11C;  // rl_compound_mesh_instance::m_sub_instances: rl_sub_instance*
 inline uint32_t Compound_numSubInstances = 0x120;  // rl_compound_mesh_instance::m_num_sub_instances: int
@@ -498,6 +499,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::MeshInstance_submeshIndex, {0x114, 0x114}},
     {&off::HeightMesh_subMeshIndex, {0x114, 0x114}},
     {&off::HeightMesh_targetPosition, {0x118, 0x118}},
+    {&off::SkirtInstance_root, {0x128, 0x128}},
     {&off::Instance_parameters, {0xD0, 0xD0}},
     {&off::Compound_subInstances, {0x11C, 0x11C}},
     {&off::Compound_numSubInstances, {0x120, 0x120}},

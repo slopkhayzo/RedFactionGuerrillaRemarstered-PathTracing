@@ -230,6 +230,7 @@ field rl_renderable_instance::m_renderable_p as Instance_renderable
 field rl_mesh_instance::m_submesh_index as MeshInstance_submeshIndex
 field rl_height_mesh_instance::m_sub_mesh_index as HeightMesh_subMeshIndex
 field rl_height_mesh_instance::m_target_position as HeightMesh_targetPosition
+field rl_skirt_mesh_instance::m_pRootMeshInstance as SkirtInstance_root
 field rl_renderable_instance::m_instance_parameters as Instance_parameters
 field rl_compound_mesh_instance::m_sub_instances as Compound_subInstances
 field rl_compound_mesh_instance::m_num_sub_instances as Compound_numSubInstances
