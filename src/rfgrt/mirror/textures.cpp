@@ -577,6 +577,82 @@ void on_core_stop() {
     g_copied.clear();  // (the render thread's: idle here, path tracing off and its frame work finished)
 }
 
+void log_material_layout(const char* what, uint32_t handle) {
+    char line[1024];
+    int at = 0;
+    struct Tex {
+        int handle;
+        uint32_t stage;
+    } tex[16] = {};
+    float rows[12][4] = {};
+    uint32_t shader = 0, flags = 0, ntex = 0, nconst = 0;
+    bool ok = false;
+    __try {
+        using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
+        const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
+        const uint8_t* d = m ? *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data) : nullptr;
+        if (d) {
+            // rl_material_data: shader_handle 0x00, mat_flags 0x08, num_textures (u16) 0x0C, num_constants (u8) 0x0E,
+            // textures 0x10 and constant_block 0x18 (self-relative offsets; textures 0 or -1: none)
+            shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
+            flags = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_flags);
+            ntex = *reinterpret_cast<const uint16_t*>(d + 0x0C);
+            nconst = d[0x0E];
+            const int32_t to = *reinterpret_cast<const int32_t*>(d + 0x10);
+            if (to != 0 && to != -1) {
+                const uint8_t* t = d + 0x10 + to;  // rl_texture_desc (0xC): texture_handle, name_checksum, data
+                for (uint32_t i = 0; i < ntex && i < 16; ++i) {
+                    tex[i].handle = *reinterpret_cast<const int32_t*>(t + i * 0xC);
+                    tex[i].stage = *reinterpret_cast<const uint32_t*>(t + i * 0xC + 8) & 0xFu;
+                }
+            }
+            const int32_t co = *reinterpret_cast<const int32_t*>(d + 0x18);
+            if (co != -1) {
+                const float* c = reinterpret_cast<const float*>(d + 0x18 + co);
+                for (uint32_t i = 0; i < nconst && i < 12; ++i) memcpy(rows[i], c + i * 4, sizeof(rows[i]));
+            }
+            ok = true;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+    }
+    if (!ok) {
+        LOG("textures: probe: %s material %08X: not readable", what, handle);
+        return;
+    }
+    LOG("textures: probe: %s material %08X: shader %08X, flags %08X, %u textures, %u constant rows", what, handle, shader, flags,
+        ntex, nconst);
+    for (uint32_t i = 0; i < ntex && i < 16; ++i) {
+        char name[kNameCap];
+        uint32_t frames = 0;
+        bitmap_info(tex[i].handle, name, sizeof(name), &frames);
+        UINT w = 0, h = 0, fmt = 0;
+        ID3D11ShaderResourceView* v = nullptr;
+        if (tex[i].handle != -1 && dev_view(uint32_t(tex[i].handle), &v)) {
+            ID3D11Resource* r = nullptr;
+            v->GetResource(&r);
+            ID3D11Texture2D* t2 = nullptr;
+            if (r && SUCCEEDED(r->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&t2)))) {
+                D3D11_TEXTURE2D_DESC td;
+                t2->GetDesc(&td);
+                w = td.Width;
+                h = td.Height;
+                fmt = UINT(td.Format);
+                t2->Release();
+            }
+            if (r) r->Release();
+        }
+        LOG("textures: probe:   texture %u: stage %u, handle %08X, %s, %ux%u, format %u", i, tex[i].stage, uint32_t(tex[i].handle),
+            name[0] ? name : "(no name)", w, h, fmt);
+    }
+    for (uint32_t i = 0; i < nconst && i < 12; ++i) {
+        at += snprintf(line + at, sizeof(line) - size_t(at), "%s[%u] (%.4g %.4g %.4g %.4g)", i ? ", " : "", i, rows[i][0],
+                       rows[i][1], rows[i][2], rows[i][3]);
+        if (at >= int(sizeof(line)) - 1) break;
+    }
+    if (nconst) LOG("textures: probe:   constants %s", line);
+}
+
 void log_stats() {
     if (!g_enabled.load()) return;
     size_t asked = 0, known = 0;

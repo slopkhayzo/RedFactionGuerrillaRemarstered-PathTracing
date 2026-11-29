@@ -114,7 +114,12 @@ const char* const kShaderNames[] = {
     "rfg-decal-bloodsplat", "rfg-stitchpiece", "rfg-metal", "rfg-brdf", "rfg-edf-vhc", "rfg-ed-oasisroof", "rfg-radiance",
     "rfg-heat-map", "rfg-orbital", "rfg-mp-nodecal_rimlight", "rfg-nodecal_rimlight", "rfg-blend-std-metal", "rfg-e-metal",
     "rfg-ed-metal", "rfg-brdf-env", "rfg-skin", "rfg-terrainblend", "rfg-brdf-cloth_rimlight", "rfg-brdf-cloth",
-    "rfg-skinshader"};
+    "rfg-skinshader",
+    // OpenRFG64: the terrain's and roads' shaders (rl_terrain_renderer.cpp), for the terrain probe
+    "rl_terrain_height_mesh", "rl_terrain_height_mesh_lowlod", "rl_terrain_height_mesh_blend", "rl_terrain_sidemap",
+    "rl_terrain_sidemap_single", "rl_terrain_road_layer2", "rl_terrain_road_layer3", "rl_terrain_road_layer4"};
+constexpr size_t kFirstTerrainShader = 43;  // kShaderNames' index of rl_terrain_height_mesh
+constexpr size_t kFirstRoadShader = 48;     // and of rl_terrain_road_layer2 (the last three)
 constexpr size_t kShaderNameCount = sizeof(kShaderNames) / sizeof(kShaderNames[0]);
 uint32_t g_shader_handles[kShaderNameCount];  // [0] rfg-glass, [1] rfg-glass-etched: also the faders' glass (glass_of)
 constexpr uint32_t kShaderUnread = 0xFFFFFFFDu;  // an entry whose material was not read (no handle is)
@@ -123,6 +128,85 @@ std::unordered_map<uint32_t, uint64_t> g_glass_shaders;  // shader handle -> tra
 std::unordered_map<uint32_t, uint64_t> g_fader_shaders;  // shader handle -> the vehicles' and the faders' entries read
 std::unordered_map<uint32_t, uint64_t> g_skinned_shaders;  // shader handle -> the skinned meshes' (characters') entries
 std::unordered_map<const uint8_t*, const void*> g_skinned_maps;  // their maps read (-> their entries' array)
+
+void lookup_eosglass();
+
+// OpenRFG64 probe (the terrain's and roads' textures for the rays, not made yet): the first few terrain and road
+// materials' textures and constants (textures::log_material_layout), and how many material maps of the meshes walked
+// draw a road shader (whether the roads reach the mirror at all). Snapshot thread only.
+std::vector<uint32_t> g_probed_materials;
+std::unordered_map<const uint8_t*, bool> g_road_maps;  // map -> draws a road shader (each map checked once)
+uint64_t g_road_maps_n = 0, g_road_instances = 0, g_terrain_maps_n = 0;
+
+void probe_material(const char* what, uint32_t handle) {
+    if (g_probed_materials.size() >= 12) return;
+    for (uint32_t h : g_probed_materials)
+        if (h == handle) return;
+    g_probed_materials.push_back(handle);
+    textures::log_material_layout(what, handle);
+}
+
+uint32_t material_shader(uint32_t handle) {
+    using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
+    __try {
+        const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
+        const uint8_t* d = m ? *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data) : nullptr;
+        return d ? *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader) : 0xFFFFFFFFu;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0xFFFFFFFFu;
+    }
+}
+
+bool is_road_shader(uint32_t shader) {
+    static_assert(kFirstRoadShader + 3 == kShaderNameCount && kFirstTerrainShader + 5 == kFirstRoadShader, "kShaderNames' order");
+    for (size_t k = kFirstRoadShader; k < kShaderNameCount; ++k)
+        if (shader == g_shader_handles[k]) return true;
+    return false;
+}
+
+// A height mesh instance's material map: rl_height_mesh_instance::m_material_map_p, the pointer just before
+// m_sub_mesh_index (0x110 / 0x114 on x86) on either build.
+void probe_terrain(const uint8_t* inst) {
+    if (g_probed_materials.size() >= 12) return;
+    lookup_eosglass();
+    const uint8_t* map = nullptr;
+    __try {
+        map = *reinterpret_cast<const uint8_t* const*>(inst + rfg::off::HeightMesh_subMeshIndex - sizeof(void*));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        map = nullptr;
+    }
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    if (!map || !map_entries(map, &materials, &num)) return;
+    ++g_terrain_maps_n;
+    for (uint32_t i = 0; i < num && i < 3; ++i) probe_material("terrain (height mesh slot)", materials[i]);
+}
+
+void probe_roads(const uint8_t* map) {
+    if (!map) return;
+    auto it = g_road_maps.find(map);
+    if (it != g_road_maps.end()) {
+        if (it->second) ++g_road_instances;
+        return;
+    }
+    if (g_road_maps.size() > 200000) g_road_maps.clear();
+    lookup_eosglass();
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    bool road = false;
+    if (map_entries(map, &materials, &num)) {
+        for (uint32_t i = 0; i < num && i < 32; ++i) {
+            if (!is_road_shader(material_shader(materials[i]))) continue;
+            road = true;
+            probe_material("road", materials[i]);
+        }
+    }
+    g_road_maps.emplace(map, road);
+    if (road) {
+        ++g_road_maps_n;
+        ++g_road_instances;
+    }
+}
 
 void lookup_eosglass() {
     if (g_eosglass_looked) return;
@@ -856,6 +940,11 @@ void log_stats(Stats st) {
         g_materials_waiting_n.load(), static_cast<unsigned long long>(g_material_entries),
         static_cast<unsigned long long>(g_material_textured), static_cast<unsigned long long>(g_materials_unread));
     textures::log_stats();
+    LOG("instances: probe: material maps drawing a road shader (rl_terrain_road_layer2/3/4: %08X %08X %08X) among the "
+        "meshes walked: %llu (%llu instances so far); height mesh maps read %llu; terrain and road materials logged %zu",
+        g_shader_handles[kFirstRoadShader], g_shader_handles[kFirstRoadShader + 1], g_shader_handles[kFirstRoadShader + 2],
+        static_cast<unsigned long long>(g_road_maps_n), static_cast<unsigned long long>(g_road_instances),
+        static_cast<unsigned long long>(g_terrain_maps_n), g_probed_materials.size());
     screen_quads::log_stats();
     LOG("instances: the lighting constants of the lit passes in %llu of %llu scenes; render()'s renderer held others in %llu "
         "of them (the fog off or of another colour in %llu)",
@@ -1099,6 +1188,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
             }
             if (cls == g_class.height_mesh) {
                 const int32_t sub = rfg::field<int32_t>(inst, rfg::off::HeightMesh_subMeshIndex);
+                probe_terrain(inst);  // OpenRFG64: the terrain's textures, logged (the first few materials)
                 if (sample && !sampled_terrain) {
                     sampled_terrain = true;
                     const float* tp = reinterpret_cast<const float*>(inst + rfg::off::HeightMesh_targetPosition);
@@ -1158,6 +1248,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
                 const uint32_t before = n;
                 uint32_t mclear = 0, mtranslucent = 0;
                 uint8_t* const mmap = rfg::field<uint8_t*>(inst, rfg::off::MeshInstance_matMap);
+                if (cls == g_class.mesh_instance) probe_roads(mmap);  // OpenRFG64: do the roads reach the mirror
                 const uint32_t gw = glass_of(mmap, &mclear, &mtranslucent);
                 if (cls == g_class.skin_instance) count_skinned_shaders(mmap);
                 send_mesh_materials(mesh, mmap, mclear, mtranslucent, cls == g_class.skin_instance);

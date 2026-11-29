@@ -44,6 +44,10 @@ bool material_entry(uint32_t material_handle, rfgrt_scene::MaterialEntry* out);
 // few of the textures asked for since (their device objects are the game's: read there), sent at a later seam.
 void on_seam(ID3D11Device* dev, ID3D11DeviceContext* ctx, int64_t frame, int64_t core_queued);
 void log_stats();
+// OpenRFG64 probe (the terrain's and roads' textures for the rays, not made yet): a material's shader, its textures by
+// stage (handle, file name, size, format) and its first constant rows, read from its rl_material_data as stored (the
+// same layout on x86 and x64: et_ptr_offsets). `what` names it in the log. Any thread the snapshot runs on.
+void log_material_layout(const char* what, uint32_t material_handle);
 // Path tracing switched off (core/active.h): the core's texture table is gone; the next core's starts empty, and the
 // textures are asked for again as the materials name them.
 void on_core_stop();
