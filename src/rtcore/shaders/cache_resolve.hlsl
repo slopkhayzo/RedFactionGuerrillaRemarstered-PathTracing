@@ -16,7 +16,12 @@ void main(uint3 id : SV_DispatchThreadID) {
     if (n) {
         const float3 mean = float3(cache_accum[s * 4u], cache_accum[s * 4u + 1u], cache_accum[s * 4u + 2u]) / (256.0 * float(n));
         const bool had = last != 0u && all(isfinite(v.rgb));
-        v.rgb = had ? lerp(v.rgb, mean, now - last < 60u ? 0.0625 : 0.25) : mean;
+        // OpenRFG64: a cell whose light fell to under half (a lamp or a welder's light gone out) takes it half the way a
+        // frame: kept at a sixteenth, its light stayed on the walls for seconds after the light was gone. The sky's and
+        // the sun's light change far slower than that, and keep the running average.
+        const float3 lw = float3(0.2126, 0.7152, 0.0722);
+        const float rate = now - last < 60u ? (dot(mean, lw) < 0.5 * dot(v.rgb, lw) ? 0.5 : 0.0625) : 0.25;
+        v.rgb = had ? lerp(v.rgb, mean, rate) : mean;
         v.a = asfloat(now);
         cache_value[s] = v;
         cache_accum[s * 4u + 0u] = 0u;

@@ -11,7 +11,6 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 #include "core/config.h"
@@ -489,6 +488,7 @@ struct MaterialsWaiting {
 };
 std::unordered_map<uint32_t, MaterialsWaiting> g_materials_waiting;
 uint64_t g_terrain_materials = 0;  // OpenRFG64: height meshes given their baked colour map
+uint64_t g_road_materials = 0;     // OpenRFG64: road materials lit as the terrain
 std::atomic<size_t> g_materials_waiting_n{0};  // its size, for the log (another thread)
 constexpr int64_t kMaterialsWait = 300;
 uint64_t g_materials_records = 0, g_materials_partial = 0, g_materials_unread = 0, g_material_entries = 0,
@@ -558,6 +558,15 @@ void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint
             }
             for (uint32_t i = 0; i < n && !terrain; ++i) {
                 if (!textures::material_entry(materials[i], &w.entries[i])) ++g_materials_unread;
+                // OpenRFG64: a road is a strip of the terrain along it (the game blends the terrain's layers and the
+                // road's by the subzone's alpha map, fading its edges): lit as the terrain is (kMaterialTerrain: the
+                // ground's brightness, its texture only the detail), not as a material under the full sun, a pale band
+                // wider than the road with the terrain's cells stepping through it
+                if (!skinned && (lookup_eosglass(), is_road_shader(material_shader(materials[i])))) {
+                    w.entries[i].flags |= rfgrt_scene::kMaterialTerrain;
+                    w.entries[i].color[0] = w.entries[i].color[1] = w.entries[i].color[2] = 1.0f;
+                    ++g_road_materials;
+                }
                 // OpenRFG64: a character's materials never give off light: its self-illuminated cloth (GI.SelfLit) lit
                 // up bright as a lamp (the yellow trousers)
                 if (skinned && (w.entries[i].flags & rfgrt_scene::kMaterialEmitter)) {
@@ -903,7 +912,6 @@ struct Stats {
     uint64_t kinds[8] = {};
     uint64_t buildings_reused = 0, buildings_remade = 0;
     uint64_t skirts = 0, vehicles = 0;  // terrain skirts left out; deformable (vehicle) instances traced
-    uint64_t stitch_roots = 0;          // OpenRFG64: the blend skirts' root meshes left out (below)
     uint64_t glass = 0, glass_maps = 0;  // instances drawing transparent materials; material maps read for that
     uint64_t lit_taken = 0, lit_differ = 0, fog_off_read = 0;  // the lit passes' constants used; render()'s renderer held
                                                                // others (and the fog off) at the snapshot
@@ -934,9 +942,9 @@ void log_stats(Stats st) {
         LOG("instances: over the cap (%u): %.0f a scene left out for being farthest, beyond %.0f m on average, in %llu of %llu scenes",
             g_cap_logged, double(st.culled) / double(st.cut_frames), st.cut_m / double(st.cut_frames),
             static_cast<unsigned long long>(st.cut_frames), static_cast<unsigned long long>(st.snapshots));
-    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f (and their blend skirts' root "
-        "meshes %.1f); left out by class: %s; by the class of what they draw (not an rl_mesh): %s",
-        double(st.vehicles) / f, double(st.skirts) / f, double(st.stitch_roots) / f, st.other_classes.describe(f).c_str(),
+    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f; left out by class: %s; by the "
+        "class of what they draw (not an rl_mesh): %s",
+        double(st.vehicles) / f, double(st.skirts) / f, st.other_classes.describe(f).c_str(),
         st.other_renderables.describe(f).c_str());
     LOG("instances: per scene: %.1f instances draw transparent materials (glass: rays go through those), %.2f material maps "
         "read for that; so far %llu vehicles' maps and %llu others all transparent (objects that fade) read, their glass "
@@ -964,10 +972,11 @@ void log_stats(Stats st) {
     textures::log_stats();
     LOG("instances: probe: material maps drawing a road shader (rl_terrain_road_layer2/3/4: %08X %08X %08X) among the "
         "meshes walked: %llu (%llu instances so far); height meshes given their baked colour map %llu; road materials "
-        "logged %zu",
+        "logged %zu; road materials lit as the terrain %llu",
         g_shader_handles[kFirstRoadShader], g_shader_handles[kFirstRoadShader + 1], g_shader_handles[kFirstRoadShader + 2],
         static_cast<unsigned long long>(g_road_maps_n), static_cast<unsigned long long>(g_road_instances),
-        static_cast<unsigned long long>(g_terrain_materials), g_probed_materials.size());
+        static_cast<unsigned long long>(g_terrain_materials), g_probed_materials.size(),
+        static_cast<unsigned long long>(g_road_materials));
     screen_quads::log_stats();
     LOG("instances: the lighting constants of the lit passes in %llu of %llu scenes; render()'s renderer held others in %llu "
         "of them (the fog off or of another colour in %llu)",
@@ -1112,7 +1121,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     uint32_t n = 0, dropped = 0;
     uint32_t counts[8] = {};
     uint64_t no_mesh = 0, other_renderable = 0, other_class = 0, stale = 0, hidden = 0, faded = 0;
-    uint64_t reused = 0, remade = 0, skirts = 0, vehicles = 0, glassy = 0, stitch_roots = 0;
+    uint64_t reused = 0, remade = 0, skirts = 0, vehicles = 0, glassy = 0;
     ++g_glass_scene;
     g_glass_reads = 0;
     if (g_vehicle_glass_next < g_vehicle_glass_at.size() &&
@@ -1174,16 +1183,6 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
         std::lock_guard<std::mutex> lock(g_mutex);
         auto ids = geometry::lock_ids();
         registered = g_instances.size();
-        // OpenRFG64: a stitch piece's blend skirt (rl_skirt_mesh_instance with blending, game_render_terrain_create_stitched_
-        // piece) has a root mesh instance, the chunk's skirt submesh in the chunk's material, that the game draws and then
-        // covers with the terrain's material blended over it (rl_skirt_mesh_instance::render): the rays met the root
-        // alone, pale jagged strips along the roads' sides in windows. Left out with the skirts: the terrain under it.
-        static std::unordered_set<const uint8_t*> roots;
-        roots.clear();
-        if (g_class.skirt_instance)
-            for (const auto& [inst, sc] : g_instances)
-                if (sc == scene && rfg::field<uint32_t>(inst, rfg::off::BaseObject_leafClassId) == g_class.skirt_instance)
-                    if (const uint8_t* root = rfg::field<const uint8_t*>(inst, rfg::off::SkirtInstance_root)) roots.insert(root);
         for (const auto& [inst, sc] : g_instances) {
             if (sc != scene) continue;
             if (rfg::field<uint8_t*>(inst, rfg::off::SceneEntity_scene) != scene) {
@@ -1277,10 +1276,6 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
             // of shadow across the slopes).
             if (cls == g_class.skirt_instance) {
                 ++skirts;
-                continue;
-            }
-            if (cls == g_class.mesh_instance && roots.count(inst)) {
-                ++stitch_roots;
                 continue;
             }
             if (cls == g_class.mesh_instance || cls == g_class.skin_instance) {
@@ -1480,7 +1475,6 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     g_stats.other_renderable += other_renderable;
     g_stats.other_class += other_class;
     g_stats.skirts += skirts;
-    g_stats.stitch_roots += stitch_roots;
     g_stats.vehicles += vehicles;
     g_stats.glass += glassy;
     g_stats.glass_maps += g_glass_reads;

@@ -326,9 +326,9 @@ int emitter_of(uint32_t shader) {
 
 // OpenRFG64: the first of a material's textures (its rl_material_data's list as stored, the same on x86 and x64:
 // num_textures u16 at 0x0C, the rl_texture_desc array's self-relative offset at 0x10, 0 or -1 none; each 0xC bytes,
-// texture_handle first) whose file name holds `part`; -1 if none. The terrain's and the roads' shaders bind their
-// textures by stage, not by sampler name, so get_texture_data("Diffuse_Map") finds nothing in them.
-int texture_named(const uint8_t* d, const char* part) {
+// texture_handle first) whose file name holds `part` (`last`: the last such); -1 if none. The terrain's and the roads'
+// shaders bind their textures by stage, not by sampler name, so get_texture_data("Diffuse_Map") finds nothing in them.
+int texture_named(const uint8_t* d, const char* part, bool last = false) {
     int handles[16];
     uint32_t n = 0;
     __try {
@@ -340,12 +340,16 @@ int texture_named(const uint8_t* d, const char* part) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
+    int found = -1;
     for (uint32_t i = 0; i < n; ++i) {
         char name[kNameCap];
         uint32_t frames = 0;
-        if (handles[i] != -1 && bitmap_info(handles[i], name, sizeof(name), &frames) && strstr(name, part)) return handles[i];
+        if (handles[i] != -1 && bitmap_info(handles[i], name, sizeof(name), &frames) && strstr(name, part)) {
+            found = handles[i];
+            if (!last) break;
+        }
     }
-    return -1;
+    return found;
 }
 
 bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffuse, uint32_t* shader, uint32_t* traits) {
@@ -371,9 +375,10 @@ bool read_material(uint32_t handle, rfgrt_scene::MaterialEntry* out, int* diffus
         // OpenRFG64: an emitter's light, from its own map when it has no Diffuse_Map (the first of kEmitterMaps it has)
         const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
         if (d) *shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
-        // OpenRFG64: no Diffuse_Map by name (the roads' rl_terrain_road_layer2/3/4 bind theirs by stage): the first
-        // texture named as a diffuse map (..._d.tga), so a road in a mirror is its asphalt or dirt, not a plain grey
-        if (*diffuse == -1 && d) *diffuse = texture_named(d, "_d.");
+        // OpenRFG64: no Diffuse_Map by name (the roads' rl_terrain_road_layer2/3/4 bind theirs by stage): the last
+        // texture named as a diffuse map (..._d.tga): a road material's layers are the terrain's (stages 4..) then the
+        // road's own, last (the first, the terrain's base sand, made the road a pale band in mirrors)
+        if (*diffuse == -1 && d) *diffuse = texture_named(d, "_d.", true);
         const int e = d ? emitter_of(*shader) : -1;
         if (e >= 0) {
             const char* map = *diffuse != -1 ? "Diffuse_Map" : nullptr;
