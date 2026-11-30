@@ -15,6 +15,7 @@ cbuffer Emitters : register(b2) {
     // rows each: position and range; colour and range_start; direction and cos_hotspot; cos_falloff, source_radius,
     // fixture, type (asuint: 1 point, 2 spot)
     float4 traced_light[128];
+    float4 emitter_fog;  // OpenRFG (VOM): x Fog.Bounce, the light of the surfaces around in the fog (fog_inject.hlsl bounce_air)
 };
 
 static const float3 kLum = float3(0.2126, 0.7152, 0.0722);

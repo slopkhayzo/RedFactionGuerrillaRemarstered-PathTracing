@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 43;  // 43 (VOM): SlotHeader.traced_lights; 42 (VOM): MeshAdd's vertex normals (kMeshNormals); 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
+constexpr uint32_t kVersion = 44;  // 44 (VOM): Block.fog_bounce; 43 (VOM): SlotHeader.traced_lights; 42 (VOM): MeshAdd's vertex normals (kMeshNormals); 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -242,6 +242,12 @@ struct Block {
 
     wchar_t log_path[260];  // the core's log file
     char host_message[256];
+
+    // OpenRFG (VOM) Fog.Bounce: how much the light the surfaces around send into the air lights the volumetric fog
+    // (fog_inject.hlsl bounce_air: what a ray from the air meets, the game's colour there, its glow, the screens'
+    // pictures; 0: none); a pair with the spare after it, keeping the layout's 8-byte steps
+    float fog_bounce;
+    int32_t vom_spare0;
 };
 
 static_assert(sizeof(Block) % 8 == 0, "fixed layout");

@@ -32,6 +32,7 @@ static const uint kYoungRays = 4;  // the rays a froxel without that many sample
 static const uint kRaysAtMost = 4;  // the rays a frame at most: each frame's share of the sequences
 static const float kSeen = 0.1;     // (Fog.Walls) under this share of its points in front of the surfaces, a froxel takes
                                     // those behind them too
+static const float kBounceRay = 80.0;  // OpenRFG (VOM): metres a bounce ray looks for a surface (bounce_air)
 
 // Kronecker sequences in 32-bit fixed point, exact at any frame (Roberts' R_d: the increments 1 / phi_d^i, phi_d the
 // root of x^(d+1) = x + 1): R3 for points in 3D, R2 in 2D. Frame f's ray r takes the index f kRaysAtMost + r (the
@@ -50,6 +51,47 @@ bool open_toward(float3 o, float3 d, float tmin, float tmax) {
     q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
     RT_PROCEED(q);
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
+}
+
+// OpenRFG (VOM) Fog.Bounce (emitter_fog.x, 0 none): the light the surfaces around send into the air at p, scattered
+// toward the camera (`to_cam`, unit; g the fog's anisotropy). One ray into a direction of the whole sphere (u: two
+// numbers in [0, 1)), and what it meets: the game's colour there in the previous frame (the light on it, its glow, a
+// monitor's picture, a sunlit wall), else the radiance cache's (out of view); with the screens' picture quads it
+// crosses (GI.ScreenLight). Under GI.Clamp, as a GI ray's. In the emitters' units (emitter_light_air: E times the
+// scattering's peak over an even scattering's): 4 pi L for the sphere's one sample. A miss brings nothing (the sky's
+// light is the sky's grid's).
+float3 bounce_air(float3 p, float3 to_cam, float g, float2 u) {
+    if (!(emitter_fog.x > 0.0)) return 0.0;
+    const float z = 1.0 - 2.0 * u.x;
+    const float r = sqrt(saturate(1.0 - z * z));
+    const float a = 6.2831853 * u.y;
+    const float3 d = float3(r * cos(a), z, r * sin(a));
+    RayDesc ray;
+    ray.Origin = p;
+    ray.Direction = d;
+    ray.TMin = 0.0;
+    ray.TMax = kBounceRay;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
+    RT_PROCEED(q);
+    const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    const float t = hit ? q.CommittedRayT() : kBounceRay;
+    float3 l = screens_along(p, d, t);
+    if (hit) {
+        const float3 hp = p + d * t;
+        float3 seen;
+        if (seen_radiance(hp, seen)) {
+            l += seen;
+        } else {
+            const float3 nh = hit_normal(q.CommittedInstanceID(), q.CommittedGeometryIndex(), q.CommittedPrimitiveIndex(),
+                                         q.CommittedObjectToWorld3x4(), d);
+            if (cache_radiance(hp, nh, seen)) l += seen;
+        }
+    }
+    const float c = dot(-d, to_cam);  // the light goes along -d: toward the camera when they line up
+    const float ph = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
+    const float3 e = (4.0 * PI * emitter_fog.x * ph) * ray_clamp(l);
+    return all(isfinite(e)) ? e : 0.0;
 }
 
 // The view depth of the scene's surface at the screen position uv (0 to 1, y down); a great depth where there is none
@@ -86,6 +128,7 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint h0 = hash((id.x * 73856093u) ^ (id.y * 19349663u) ^ (id.z * 83492791u));
     const uint h1 = hash(h0 + 0x9E3779B9u), h2 = hash(h1 + 0x9E3779B9u), h3 = hash(h2 + 0x9E3779B9u);
     const uint h4 = hash(h3 + 0x9E3779B9u), h5 = hash(h4 + 0x9E3779B9u), h6 = hash(h5 + 0x9E3779B9u);
+    const uint h7 = hash(h6 + 0x9E3779B9u), h8 = hash(h7 + 0x9E3779B9u);  // OpenRFG (VOM): the bounce rays' directions
     float3 l = 0.0, ta = 0.0, tb = 0.0;
     if (sun.w != 0.0) {
         l = normalize(sun.xyz);
@@ -115,8 +158,11 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 up = cosine_dir(float3(0, 1, 0), fixed_unit(h5 + i * kR2.x), fixed_unit(h6 + i * kR2.y));
         const float roof = open_toward(p, up, 0.0, kRoof) ? 0.0 : 1.0;
         v.y = roof == 0.0 && open_toward(p, up, kRoof, kSkyRay) ? 1.0 : 0.0;
-        // OpenRFG (VOM): the emitters' light at the point (one picked, a shadow ray), toward the camera
-        const float3 local = emitter_light_air(p, normalize(cam_origin.xyz - p), fog2.x, hash(h0 ^ (i * 0x27D4EB2Fu) ^ 0x165667B1u));
+        // OpenRFG (VOM): the emitters' light at the point (one picked, a shadow ray), toward the camera; and the light of
+        // the surfaces around it (Fog.Bounce: one ray, its direction from the R2 sequence too)
+        const float3 toCam = normalize(cam_origin.xyz - p);
+        const float3 local = emitter_light_air(p, toCam, fog2.x, hash(h0 ^ (i * 0x27D4EB2Fu) ^ 0x165667B1u)) +
+                             bounce_air(p, toCam, fog2.x, float2(fixed_unit(h7 + i * kR2.x), fixed_unit(h8 + i * kR2.y)));
         all += v;
         roofAll += roof;
         localAll += local;

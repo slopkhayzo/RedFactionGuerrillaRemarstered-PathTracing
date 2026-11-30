@@ -1130,6 +1130,7 @@ int run(const RunParams& p) {
     uint64_t lightFrames = 0, lightsTraced = 0;
     // The game's lit colour (GI's hits read it where the game drew them in the previous frame)
     ID3D12Resource* radiance = nullptr;
+    D3D12_SHADER_RESOURCE_VIEW_DESC radianceSrv{};  // OpenRFG (VOM): its view (the fog's inject pass's t1 too: Fog.Bounce)
     int32_t radianceGen = 0;
     uint64_t radianceFrames = 0;
     uint64_t reflFrames = 0;
@@ -1485,6 +1486,14 @@ int run(const RunParams& p) {
                         };
                         for (UINT w = 0; w < 2; ++w) {
                             depths(kTableFogInject + 6 * w);
+                            // OpenRFG (VOM) Fog.Bounce: the inject pass's t1 the game's lit colour (bounce_air's seen_radiance),
+                            // a null view until it comes (seen_radiance reads nothing without it: flags 16)
+                            if (radiance) {
+                                dev->CreateShaderResourceView(radiance, &radianceSrv, at(kTableFogInject + 6 * w + 1));
+                            } else {
+                                const D3D12_SHADER_RESOURCE_VIEW_DESC none = srv_of(DXGI_FORMAT_R16G16B16A16_FLOAT);
+                                dev->CreateShaderResourceView(nullptr, &none, at(kTableFogInject + 6 * w + 1));
+                            }
                             dev->CreateShaderResourceView(set.fog_vis[1 - w], &visSrv3, at(kTableFogInject + 6 * w + 3));
                             dev->CreateUnorderedAccessView(set.fog_vis[w], nullptr, &visUav3, at(kTableFogInject + 6 * w + 5));
                             depths(kTableFogIntegrate + 6 * w);
@@ -1601,7 +1610,9 @@ int run(const RunParams& p) {
                     rs.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
                     rs.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
                     rs.Texture2D.MipLevels = 1;
-                    for (UINT slot : {kTableGiTrace + 1, kTableReflTrace + 1, kTableGlass + 1}) {  // GI's, the reflections', the glass's t1
+                    radianceSrv = rs;
+                    // GI's, the reflections', the glass's t1; OpenRFG (VOM): the fog's inject pass's (Fog.Bounce: what its rays meet)
+                    for (UINT slot : {kTableGiTrace + 1, kTableReflTrace + 1, kTableGlass + 1, kTableFogInject + 1, kTableFogInject + 7}) {
                         D3D12_CPU_DESCRIPTOR_HANDLE hnd = heap->GetCPUDescriptorHandleForHeapStart();
                         hnd.ptr += SIZE_T(slot) * inc;
                         dev->CreateShaderResourceView(radiance, &rs, hnd);
@@ -2341,6 +2352,11 @@ int run(const RunParams& p) {
                             static_assert(kLightsAt + sizeof(rfgrt_frame::TracedLight) * rfgrt_frame::kMaxTracedLights <= kEmitterCbBytes,
                                           "emitter cb: the traced lights");
                             if (traced) memcpy(ec + kLightsAt, h->traced_lights, sizeof(rfgrt_frame::TracedLight) * traced);
+                            // OpenRFG (VOM): then the fog's row (emitters.hlsli emitter_fog): x Fog.Bounce
+                            constexpr size_t kFogRowAt = kLightsAt + sizeof(rfgrt_frame::TracedLight) * rfgrt_frame::kMaxTracedLights;
+                            static_assert(kFogRowAt % 16 == 0 && kFogRowAt + 16 <= kEmitterCbBytes, "emitter cb: the fog's row");
+                            const float fogRow[4] = {std::isfinite(b->fog_bounce) && b->fog_bounce > 0.0f ? b->fog_bounce : 0.0f, 0.0f, 0.0f, 0.0f};
+                            memcpy(ec + kFogRowAt, fogRow, sizeof(fogRow));
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }
                         if (const D3D12_GPU_VIRTUAL_ADDRESS eva = screenQuads.data(k)) cl->SetComputeRootShaderResourceView(16, eva);
