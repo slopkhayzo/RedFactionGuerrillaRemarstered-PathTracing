@@ -33,6 +33,9 @@ static const uint kRaysAtMost = 4;  // the rays a frame at most: each frame's sh
 static const float kSeen = 0.1;     // (Fog.Walls) under this share of its points in front of the surfaces, a froxel takes
                                     // those behind them too
 static const float kBounceRay = 80.0;  // OpenRFG (VOM): metres a bounce ray looks for a surface (bounce_air)
+static const float kBounceMost = 2.0;  // and the most radiance it brings back (the game's colour 6.3: a lit screen's passes)
+static const float kBounceGain = 4.0;     // a lit surface's at most this many times what the froxel has (its history)
+static const float kBounceFloor = 0.02;   // or this radiance (the game's colour 0.06) where it has less
 
 // Kronecker sequences in 32-bit fixed point, exact at any frame (Roberts' R_d: the increments 1 / phi_d^i, phi_d the
 // root of x^(d+1) = x + 1): R3 for points in 3D, R2 in 2D. Frame f's ray r takes the index f kRaysAtMost + r (the
@@ -57,10 +60,28 @@ bool open_toward(float3 o, float3 d, float tmin, float tmax) {
 // toward the camera (`to_cam`, unit; g the fog's anisotropy). One ray into a direction of the whole sphere (u: two
 // numbers in [0, 1)), and what it meets: the game's colour there in the previous frame (the light on it, its glow, a
 // monitor's picture, a sunlit wall), else the radiance cache's (out of view); with the screens' picture quads it
-// crosses (GI.ScreenLight). Under GI.Clamp, as a GI ray's. In the emitters' units (emitter_light_air: E times the
-// scattering's peak over an even scattering's): 4 pi L for the sphere's one sample. A miss brings nothing (the sky's
-// light is the sky's grid's).
-float3 bounce_air(float3 p, float3 to_cam, float g, float2 u) {
+// crosses (GI.ScreenLight). In the emitters' units (emitter_light_air: E times the scattering's peak over an even
+// scattering's): 4 pi L for the sphere's one sample. A miss brings nothing (the sky's light is the sky's grid's).
+// What lies within an emitter's sphere (a glowing mesh's own surface) brings nothing either: emitter_light_air samples
+// that light toward it, and at most kBounceMost comes back. A lit surface's light, met by a few rays now and then,
+// speckled the thick fog (the walls round the Fortress's cyan glow, each meeting worth twenty frames of its froxel's
+// light): it comes back at most kBounceGain times what the froxel already has (`hist`, the luminance of its coloured
+// light in the previous frame, in the emitters' units), or kBounceFloor where that is less, as temporal anti-aliasing
+// clamps a pixel to its history. What many directions bring (the sunlit ground, a room's lit walls) builds up over the
+// frames; a small bright patch met now and then does not. The screens' pictures are not held to it (a monitor's glow).
+// The four froxels of a 2 x 2 tile take consecutive directions of the sequence each frame (fog_integrate.hlsl's 3 x 3
+// filter averages them).
+bool in_emitter(float3 x) {
+    const uint count = min(emitter_head.x, 64u);
+    for (uint i = 0; i < count; ++i) {
+        const float4 pr = emitter_data[i * 2u];
+        const float3 v = x - pr.xyz;
+        if (dot(v, v) < 4.0 * pr.w * pr.w) return true;  // (within twice its radius: its mesh's corners)
+    }
+    return false;
+}
+
+float3 bounce_air(float3 p, float3 to_cam, float g, float2 u, float hist) {
     if (!(emitter_fog.x > 0.0)) return 0.0;
     const float z = 1.0 - 2.0 * u.x;
     const float r = sqrt(saturate(1.0 - z * z));
@@ -76,8 +97,8 @@ float3 bounce_air(float3 p, float3 to_cam, float g, float2 u) {
     RT_PROCEED(q);
     const bool hit = q.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
     const float t = hit ? q.CommittedRayT() : kBounceRay;
-    float3 l = screens_along(p, d, t);
-    if (hit) {
+    float3 l = 0.0;
+    if (hit && !in_emitter(p + d * t)) {
         const float3 hp = p + d * t;
         float3 seen;
         if (seen_radiance(hp, seen)) {
@@ -87,10 +108,17 @@ float3 bounce_air(float3 p, float3 to_cam, float g, float2 u) {
                                          q.CommittedObjectToWorld3x4(), d);
             if (cache_radiance(hp, nh, seen)) l += seen;
         }
+        // (the history in the emitters' units over 4 pi: a radiance)
+        const float most = min(kBounceMost, max(kBounceGain * hist / (4.0 * PI), kBounceFloor));
+        const float ys = dot(l, kLum);
+        if (ys > most) l *= most / ys;
     }
+    l += screens_along(p, d, t);
     const float c = dot(-d, to_cam);  // the light goes along -d: toward the camera when they line up
     const float ph = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
-    const float3 e = (4.0 * PI * emitter_fog.x * ph) * ray_clamp(l);
+    const float y = dot(l, kLum);
+    if (y > kBounceMost) l *= kBounceMost / y;
+    const float3 e = (4.0 * PI * emitter_fog.x * ph) * l;
     return all(isfinite(e)) ? e : 0.0;
 }
 
@@ -128,7 +156,11 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint h0 = hash((id.x * 73856093u) ^ (id.y * 19349663u) ^ (id.z * 83492791u));
     const uint h1 = hash(h0 + 0x9E3779B9u), h2 = hash(h1 + 0x9E3779B9u), h3 = hash(h2 + 0x9E3779B9u);
     const uint h4 = hash(h3 + 0x9E3779B9u), h5 = hash(h4 + 0x9E3779B9u), h6 = hash(h5 + 0x9E3779B9u);
-    const uint h7 = hash(h6 + 0x9E3779B9u), h8 = hash(h7 + 0x9E3779B9u);  // OpenRFG (VOM): the bounce rays' directions
+    // OpenRFG (VOM): the bounce rays' directions: the tile's offsets into the R2 sequence, each froxel of its 2 x 2 its own
+    // place in each frame's 4
+    const uint ht = hash(((id.x >> 1) * 73856093u) ^ ((id.y >> 1) * 19349663u) ^ (id.z * 83492791u) ^ 0x51ED270Bu);
+    const uint h7 = hash(ht + 0x9E3779B9u), h8 = hash(h7 + 0x9E3779B9u);
+    const uint place = (id.x & 1u) + 2u * (id.y & 1u);
     float3 l = 0.0, ta = 0.0, tb = 0.0;
     if (sun.w != 0.0) {
         l = normalize(sun.xyz);
@@ -161,8 +193,10 @@ void main(uint3 id : SV_DispatchThreadID) {
         // OpenRFG (VOM): the emitters' light at the point (one picked, a shadow ray), toward the camera; and the light of
         // the surfaces around it (Fog.Bounce: one ray, its direction from the R2 sequence too)
         const float3 toCam = normalize(cam_origin.xyz - p);
+        const uint ib = (shadow.w * kRaysAtMost + r) * 4u + place;  // (the tile's 4 a ray, frame after frame)
         const float3 local = emitter_light_air(p, toCam, fog2.x, hash(h0 ^ (i * 0x27D4EB2Fu) ^ 0x165667B1u)) +
-                             bounce_air(p, toCam, fog2.x, float2(fixed_unit(h7 + i * kR2.x), fixed_unit(h8 + i * kR2.y)));
+                             bounce_air(p, toCam, fog2.x, float2(fixed_unit(h7 + ib * kR2.x), fixed_unit(h8 + ib * kR2.y)),
+                                        dot(histLocal, kLum));
         all += v;
         roofAll += roof;
         localAll += local;
