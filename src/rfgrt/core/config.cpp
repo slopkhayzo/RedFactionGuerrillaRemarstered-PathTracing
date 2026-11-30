@@ -171,6 +171,7 @@ Config load_config(const std::wstring& ini) {
     c.lights_enabled = get_int(ini, L"Lights", L"Enabled", 0) != 0;
     c.lights_max = get_int(ini, L"Lights", L"Max", 16);
     c.lights_fixture = get_double(ini, L"Lights", L"Fixture", 0.3);
+    c.lights_path_traced = get_int(ini, L"Lights", L"PathTraced", 0) != 0;
     c.auto_load_save = get_int(ini, L"Test", L"AutoLoadSave", 0) != 0;
     c.block_save_writes = get_int(ini, L"Test", L"BlockSaveWrites", 0) != 0;
     c.god_mode = get_int(ini, L"Test", L"GodMode", 0) != 0;

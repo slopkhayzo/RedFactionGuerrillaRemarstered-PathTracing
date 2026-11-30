@@ -45,7 +45,7 @@ void count(uint slot, bool when) {
 void main(uint3 id : SV_DispatchThreadID) {
     if (flags & 1) {
         if (all(id == 0))
-            for (uint i = 0; i < 128; ++i) counts.Store(i * 4, 0);
+            for (uint i = 0; i < 256; ++i) counts.Store(i * 4, 0);  // (rtcore.cpp kCounts / 4)
         return;
     }
     if (any(id.xy >= size)) return;

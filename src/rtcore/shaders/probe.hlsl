@@ -4,6 +4,7 @@
 // drew there is not in the rays' scene). Into the frame's counters from uint 32 (u6), read back with them.
 
 #include "trace_common.hlsli"
+#include "emitters.hlsli"  // OpenRFG (VOM): the traced lights (b2, bound with the GI's)
 
 RWStructuredBuffer<uint> probe_out : register(u6);
 
@@ -16,6 +17,53 @@ void main() {
     uint sunInst = 0xFFFFFFFFu, sunGeom = 0u, camInst = 0xFFFFFFFFu, camGeom = 0u;
     float sunT = 0.0, camT = 0.0;
     probe_out[75] = 0u;  // (an earlier probe's surface is not this one's)
+    probe_out[128] = 0u;
+    // OpenRFG (VOM): the traced lights (Lights.PathTraced) at the surface, from uint 129: how many, then for the first 8
+    // eight uints each: its light there before its shadow (rgb: traced_light_at), its distance, the cosine to the
+    // surface's normal, and what the shadow ray toward its centre meets short of its fixture (instance, geometry,
+    // distance; instance 0xFFFFFFFF: nothing); uint 128 says they are there
+    if (surf) {
+        const uint lights = traced_count();
+        probe_out[129] = lights;
+        const float3 o = p + n * (0.02 + 0.002 * dist);
+        for (uint j = 0; j < min(lights, 8u); ++j) {
+            float3 l;
+            float d;
+            const float3 v = traced_light_at(j, p, l, d);
+            const float4 a = traced_light[j * 4u], e = traced_light[j * 4u + 3u];
+            const float3 tv = a.xyz - o;
+            const float td = length(tv);
+            uint hInst = 0xFFFFFFFFu, hGeom = 0u;
+            float hT = 0.0;
+            if (td > 1e-3) {
+                RayDesc ray;
+                ray.Origin = o;
+                ray.Direction = tv / td;
+                ray.TMin = 0.0;
+                ray.TMax = max(td - max(e.z, e.y), 0.0);
+                if (ray.TMax > 0.0) {
+                    RayQuery<RAY_FLAG_NONE> q;
+                    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
+                    RT_PROCEED(q);
+                    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
+                        hInst = q.CommittedInstanceID();
+                        hGeom = q.CommittedGeometryIndex();
+                        hT = q.CommittedRayT();
+                    }
+                }
+            }
+            const uint at = 130u + j * 8u;
+            probe_out[at] = asuint(v.r);
+            probe_out[at + 1u] = asuint(v.g);
+            probe_out[at + 2u] = asuint(v.b);
+            probe_out[at + 3u] = asuint(d);
+            probe_out[at + 4u] = asuint(dot(n, l));
+            probe_out[at + 5u] = hInst;
+            probe_out[at + 6u] = hGeom;
+            probe_out[at + 7u] = asuint(hT);
+        }
+        probe_out[128] = 0x4C495445u;  // "LITE"
+    }
     if (surf && sun.w != 0.0) {
         RayDesc ray;
         ray.Origin = p + n * (0.02 + 0.002 * dist);

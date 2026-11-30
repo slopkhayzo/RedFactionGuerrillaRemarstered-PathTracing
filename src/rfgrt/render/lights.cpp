@@ -163,7 +163,8 @@ void on_core_stop() {
 }
 
 bool install(const Config& cfg) {
-    g_on = cfg.lights_enabled && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
+    // OpenRFG (VOM): not with Lights.PathTraced: no light passes left to shadow (mirror/traced_lights.h)
+    g_on = cfg.lights_enabled && !cfg.lights_path_traced && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
     g_fixture = float(cfg.lights_fixture);
     // the lighting passes' hook also gives GI the lit colour (render/gi.h)
     const bool gi_rays = cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;

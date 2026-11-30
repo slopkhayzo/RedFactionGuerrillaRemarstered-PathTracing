@@ -1,0 +1,26 @@
+#pragma once
+// OpenRFG (VOM): the game's point and spot lights for the path tracer to light the frame with itself (Lights.PathTraced):
+// the GI and the volumetric fog sample them with the emitters (rtcore emitters.hlsli), soft-shadowed by their rays, and
+// VOM's render_lighting_passes draws no light pass for them (it hands them over through rfgrt_scene_lights, main.cpp,
+// as it would have drawn them: their distance fade in their colour). The headlights, the street lamps, the rooms'
+// lamps: they light the fog too, their beams in it.
+#include <cstdint>
+
+struct rfgrt_scene_light;
+namespace rfgrt_frame {
+struct SlotHeader;
+}
+
+namespace traced_lights {
+
+void set_enabled(bool on);
+bool enabled();
+// From VOM's renderer, while it renders a frame: that frame's lights (a list replaces the frame's; an empty one leaves it).
+void add(const rfgrt_scene_light* lights, uint32_t count);
+// The render thread, at a frame's start: the lights handed over during the frame before become the frame's.
+void collect();
+// The frame scene's worker: the frame's lights into its slot (render-offset space).
+void write(rfgrt_frame::SlotHeader* h);
+void log_stats();
+
+}  // namespace traced_lights

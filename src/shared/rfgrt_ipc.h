@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 42;  // 42 (VOM): MeshAdd's vertex normals (kMeshNormals); 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
+constexpr uint32_t kVersion = 43;  // 43 (VOM): SlotHeader.traced_lights; 42 (VOM): MeshAdd's vertex normals (kMeshNormals); 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {

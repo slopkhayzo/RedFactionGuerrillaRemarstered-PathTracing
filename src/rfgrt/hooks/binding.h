@@ -20,6 +20,24 @@ struct rfgrt_binding {
 // A particle that gives light, as the game's particle renderer hands it to rfgrt_screen_quads (main.cpp) while it
 // draws it: a quad in world space, its corner at u, v (0..1 across the bitmap's rectangle) at center + (2u - 1) axis_u +
 // (2v - 1) axis_v, and what the game multiplies its bitmap by (rfgrt_frame::ScreenQuad, with the game's bitmap handle).
+// OpenRFG (VOM): a point or spot light the game would draw in a light pass, as its render_lighting_passes hands it to
+// rfgrt_scene_lights (main.cpp) when the path tracer lights the frame with them itself (Lights.PathTraced): its light
+// pass then is not drawn. World space; the colour the pass would use (its distance fade in it); the light pass's
+// attenuation, full within range_start, linear to nothing at range; a spot's cone as its hot spot gives it (full
+// within cos_hotspot, nothing past cos_falloff).
+struct rfgrt_scene_light {
+    float position[3];
+    float range;
+    float color[3];
+    float range_start;
+    float direction[3];  // a spot's (unit); 0 for a point light
+    float cos_hotspot;
+    float cos_falloff;
+    float source_radius; // its source's size, for soft shadows
+    float fixture;       // within this of it nothing shadows it (its lamp's own mesh)
+    unsigned int type;   // 1 point, 2 spot
+};
+
 struct rfgrt_screen_quad {
     float center[3];
     int bitmap;      // the game's bitmap handle (bm_get_entry's), -1 none

@@ -126,6 +126,23 @@ struct ScreenQuad {
 };
 static_assert(sizeof(ScreenQuad) == 80, "fixed layout");
 
+// OpenRFG (VOM): a light the path tracer lights the frame with (Lights.PathTraced), from VOM's rfgrt_scene_lights
+// (hooks/binding.h rfgrt_scene_light; render-offset space here), sampled with the emitters (emitters.hlsli)
+constexpr uint32_t kMaxTracedLights = 32;
+struct TracedLight {
+    float position[3];
+    float range;
+    float color[3];
+    float range_start;
+    float direction[3];
+    float cos_hotspot;   // a point light: -2
+    float cos_falloff;   // a point light: -2
+    float source_radius;
+    float fixture;
+    uint32_t type;
+};
+static_assert(sizeof(TracedLight) == 64, "fixed layout");
+
 struct SlotHeader {
     volatile int64_t frame;  // the frame this slot holds; 0 while the plugin writes it
     uint32_t instance_count;
@@ -185,6 +202,12 @@ struct SlotHeader {
     float sky_colors[10][4];
     uint32_t sky_valid;
     uint32_t pad8[3];
+    // OpenRFG (VOM): the game's point and spot lights the path tracer lights the frame with (Lights.PathTraced), as VOM
+    // handed them over in the frame before (mirror/traced_lights.h)
+    uint32_t traced_light_count;
+    uint32_t traced_lights_dropped;
+    uint32_t pad9[2];
+    TracedLight traced_lights[kMaxTracedLights];
 };
 
 // A slot: the header, then max_instances Instance records, max_skins Skin records and max_bones Bone matrices.

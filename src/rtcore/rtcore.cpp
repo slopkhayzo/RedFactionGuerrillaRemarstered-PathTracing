@@ -52,8 +52,9 @@ namespace rtcore {
 namespace {
 
 constexpr int kRing = 3;            // frames in flight: command allocators, readback slots
-constexpr uint32_t kCounts = 512;   // per slot: 5 pixel classes (of 8), 16 depth-ratio buckets, 8 spare, 32 samples x 3;
-                                    // with GI, the GI census from uint 100 (gi_trace.hlsl, Telemetry.GiCensus)
+constexpr uint32_t kCounts = 1024;  // per slot: 5 pixel classes (of 8), 16 depth-ratio buckets, 8 spare, 32 samples x 3;
+                                    // with GI, the GI census from uint 100 (gi_trace.hlsl, Telemetry.GiCensus); OpenRFG
+                                    // (VOM): the probe's traced lights from uint 128 (probe.hlsl)
 constexpr uint32_t kStamps = 12;    // timestamps per slot: TLAS start and end, pass start and end, GI, lights, reflections,
                                     // the fog's start and end; in the GI's: the rays' start, the glass's, the sun tint's
 // The volumetric fog's grid of froxels (shaders/fog_common.hlsli): columns across the screen (rows by its aspect), slices
@@ -694,12 +695,16 @@ int run(const RunParams& p) {
     bool dlssReset = false;  // Ray Reconstruction's history starts over (a new mode)
     int64_t probeFrame[kRing]{};
     std::vector<uint32_t> probeInstances[kRing];
+    // OpenRFG (VOM): the probe frame's lights, four floats each (position, range): those with shadow masks (the game's
+    // light passes) and those path traced (Lights.PathTraced), for their distances to the probed surface
+    std::vector<float> probeLights[kRing], probeTraced[kRing];
     int32_t probeSeen = b->probe_request;
+    int probeRetries = 0;  // OpenRFG (VOM): a probe without an answer asked again (the readback below)
     ID3D12Resource* giCb = nullptr;  // upload: kRing x 512 bytes of GiConstants
     uint8_t* giCbCpu = nullptr;
     // OpenRFG64: the frame's emitters (frame_scene.h Emitter) for gi_trace.hlsl (b2): kRing x kEmitterCbBytes, a count
     // then the emitters as they are
-    constexpr uint64_t kEmitterCbBytes = 4096;
+    constexpr uint64_t kEmitterCbBytes = 8192;  // OpenRFG (VOM): 4096, then the traced lights after the sky dome
     ID3D12Resource* emitterCb = nullptr;
     uint8_t* emitterCbCpu = nullptr;
     ID3D12PipelineState* reflTracePso = nullptr;
@@ -1837,6 +1842,43 @@ int run(const RunParams& p) {
                             else
                                 logf("probe (frame %lld): no surface under the crosshair (sky); from the camera the rays first meet %s",
                                      static_cast<long long>(probeFrame[k]), camHit);
+                            if (c[33]) {  // OpenRFG (VOM): the frame's lights, how far from the probed surface
+                                auto list = [&](const char* what, const std::vector<float>& v) {
+                                    for (size_t i = 0; i + 3 < v.size(); i += 4) {
+                                        const float dx = v[i] - f32(c[42]), dy = v[i + 1] - f32(c[43]), dz = v[i + 2] - f32(c[44]);
+                                        logf("probe (frame %lld): %s %zu at (%.1f %.1f %.1f), range %.1f: %.1f m from the surface",
+                                             static_cast<long long>(probeFrame[k]), what, i / 4, v[i], v[i + 1], v[i + 2], v[i + 3],
+                                             std::sqrt(dx * dx + dy * dy + dz * dz));
+                                    }
+                                };
+                                logf("probe (frame %lld): lights in the frame: %zu with shadow masks (the game's passes), %zu path traced",
+                                     static_cast<long long>(probeFrame[k]), probeLights[k].size() / 4, probeTraced[k].size() / 4);
+                                list("shadow-masked light", probeLights[k]);
+                                list("traced light", probeTraced[k]);
+                            }
+                            if (c[128] == 0x4C495445u) {  // OpenRFG (VOM) "LITE": the traced lights there (probe.hlsl)
+                                logf("probe (frame %lld): the traced lights (Lights.PathTraced) in the frame: %u",
+                                     static_cast<long long>(probeFrame[k]), c[129]);
+                                for (uint32_t j = 0; j < c[129] && j < 8; ++j) {
+                                    const uint32_t* q = c + 130 + j * 8;
+                                    char blocker[320];
+                                    hit_name(q[5], q[6], f32(q[7]), blocker, sizeof(blocker));
+                                    logf("probe (frame %lld): traced light %u: its light here before its shadow (%.3f %.3f %.3f), "
+                                         "%.2f m away, cosine to the surface %.3f; toward it the shadow ray meets %s",
+                                         static_cast<long long>(probeFrame[k]), j, f32(q[0]), f32(q[1]), f32(q[2]), f32(q[3]),
+                                         f32(q[4]), blocker);
+                                }
+                            }
+                            probeFrame[k] = 0;
+                            probeRetries = 0;
+                        } else if (probeFrame[k] && probeFrame[k] == slotFrame[k]) {
+                            // OpenRFG (VOM): the frame took the request but its counters hold no answer (no probe ran in
+                            // it): taken again by the next frame, 8 times at most (probes were lost this way)
+                            const bool again = probeRetries++ < 8;
+                            logf("probe (frame %lld): no answer in the frame's counters; %s", static_cast<long long>(probeFrame[k]),
+                                 again ? "asked again" : "given up");
+                            if (again) probeSeen = b->probe_request - 1;
+                            else probeRetries = 0;
                             probeFrame[k] = 0;
                         }
                     }
@@ -1876,6 +1918,17 @@ int run(const RunParams& p) {
                 if (b->probe_request != probeSeen && probePso) {
                     probeSeen = b->probe_request;
                     probeFrame[k] = next;
+                    logf("probe: request %d taken by frame %lld (slot %d)", int(probeSeen), static_cast<long long>(next), int(k));
+                    probeLights[k].clear();
+                    probeTraced[k].clear();
+                    for (uint32_t i = 0; i < h->light_count && i < rfgrt_frame::kMaxLights; ++i) {
+                        const rfgrt_frame::Light& L = h->lights[i];
+                        probeLights[k].insert(probeLights[k].end(), {L.position[0], L.position[1], L.position[2], L.radius});
+                    }
+                    for (uint32_t i = 0; i < h->traced_light_count && i < rfgrt_frame::kMaxTracedLights; ++i) {
+                        const rfgrt_frame::TracedLight& L = h->traced_lights[i];
+                        probeTraced[k].insert(probeTraced[k].end(), {L.position[0], L.position[1], L.position[2], L.range});
+                    }
                     const rfgrt_frame::Instance* in = rfgrt_frame::slot_instances(h);
                     probeInstances[k].resize(size_t(count) * 4);
                     for (uint32_t i = 0; i < count; ++i) {
@@ -1896,6 +1949,10 @@ int run(const RunParams& p) {
             if (!scene_ok) {
                 ++torn;  // a newer scene replaced it while we read: take that one next time
                 skinning.abandon();
+                if (probeFrame[k] == next) {  // OpenRFG (VOM): its probe goes to that one (it was lost with it)
+                    probeSeen = b->probe_request - 1;
+                    probeFrame[k] = 0;
+                }
                 continue;
             }
             ID3D12CommandList* lists[] = {cl};
@@ -2251,7 +2308,16 @@ int run(const RunParams& p) {
                             }();
                             uint32_t fogLocalBits = 0u;
                             memcpy(&fogLocalBits, &fogLocal, sizeof(fogLocalBits));
-                            const uint32_t head[4] = {count, grey, fogLocalBits, 0u};
+                            // OpenRFG (VOM) w: the game's lights path traced (Lights.PathTraced), after the sky dome
+                            const uint32_t traced = h && h->traced_light_count <= rfgrt_frame::kMaxTracedLights ? h->traced_light_count : 0u;
+                            // (test: RFGRT_LIGHTS_DEBUG 1 or 2 in bits 16-17, gi_trace.hlsl: the GI's light the lights' alone)
+                            static const uint32_t lightsDebug = [] {
+                                char v[8] = {};
+                                const DWORD n = GetEnvironmentVariableA("RFGRT_LIGHTS_DEBUG", v, sizeof(v));
+                                const int d = n > 0 && n < sizeof(v) ? atoi(v) : 0;
+                                return uint32_t(d == 1 || d == 2 ? d : 0);
+                            }();
+                            const uint32_t head[4] = {count, grey, fogLocalBits, traced | (lightsDebug << 16)};
                             memcpy(ec, head, sizeof(head));
                             if (count) memcpy(ec + 16, h->emitters, sizeof(rfgrt_frame::Emitter) * count);
                             // their textures (gi_trace.hlsl emitter_tex), after the 64 emitters' room
@@ -2269,6 +2335,12 @@ int run(const RunParams& p) {
                                 dome[41] = h->camera.far_clip;
                             }
                             memcpy(ec + kSkyAt, dome, sizeof(dome));
+                            // OpenRFG (VOM): the traced lights (emitters.hlsli traced_light), four float4 each
+                            constexpr size_t kLightsAt = kSkyAt + sizeof(dome);
+                            static_assert(kLightsAt % 16 == 0, "emitter cb: the lights' rows");
+                            static_assert(kLightsAt + sizeof(rfgrt_frame::TracedLight) * rfgrt_frame::kMaxTracedLights <= kEmitterCbBytes,
+                                          "emitter cb: the traced lights");
+                            if (traced) memcpy(ec + kLightsAt, h->traced_lights, sizeof(rfgrt_frame::TracedLight) * traced);
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }
                         if (const D3D12_GPU_VIRTUAL_ADDRESS eva = screenQuads.data(k)) cl->SetComputeRootShaderResourceView(16, eva);

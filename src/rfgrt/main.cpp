@@ -21,6 +21,7 @@
 #include "hooks/hooks.h"
 #include "menu/display_rows.h"
 #include "mirror/screen_quads.h"
+#include "mirror/traced_lights.h"
 #include "mirror/geometry.h"
 #include "mirror/instances.h"
 #include "mirror/textures.h"
@@ -139,6 +140,9 @@ void init() {
     // the particles that give light: taken only for a GI that traces (mirror/screen_quads.h)
     link.gi_screen_light = gi_traced ? float(cfg.gi_screen_light < 0.0 ? 0.0 : cfg.gi_screen_light > 64.0 ? 64.0 : cfg.gi_screen_light) : 0.0f;
     screen_quads::set_enabled(link.gi_screen_light > 0.0f);
+    // OpenRFG (VOM): the game's lights path traced (with the GI, which samples them)
+    traced_lights::set_enabled(cfg.lights_path_traced && cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_enabled &&
+                               cfg.host_mode == rfgrt_ipc::kModeSunShadows);
     link.gi_cache = cfg.gi_cache;
     link.gi_glass = cfg.gi_glass;
     link.gi_denoiser = cfg.gi_denoiser < 0 ? 0 : cfg.gi_denoiser > 2 ? 2 : cfg.gi_denoiser;
@@ -343,6 +347,14 @@ extern "C" __declspec(dllexport) void rfgrt_screen_quads(const rfgrt_screen_quad
 // Whether the path tracer takes them (GI.ScreenLight with a GI that traces): the game then gives those particles no light
 // of its own while path tracing. From InitializeASI on.
 extern "C" __declspec(dllexport) int rfgrt_screen_quads_on() { return screen_quads::enabled() ? 1 : 0; }
+
+// OpenRFG (VOM): the game's point and spot lights, as VOM's render_lighting_passes would have drawn them (hooks/binding.h
+// rfgrt_scene_light), for the path tracer to light the frame with (mirror/traced_lights.h). Asked through
+// rfgrt_scene_lights_on: while it answers 1, the renderer draws no light pass for them.
+extern "C" __declspec(dllexport) void rfgrt_scene_lights(const rfgrt_scene_light* lights, unsigned int count) {
+    traced_lights::add(lights, count);
+}
+extern "C" __declspec(dllexport) int rfgrt_scene_lights_on() { return traced_lights::enabled() && active::on() ? 1 : 0; }
 
 // For a game that hazes its sky and landmarks itself (OpenRFG64's rl_scene_renderer.cpp, [graphics] sky_haze): nonzero
 // when the core's fog (Fog.SkyHaze) did that over about the last frame. Call once a frame.

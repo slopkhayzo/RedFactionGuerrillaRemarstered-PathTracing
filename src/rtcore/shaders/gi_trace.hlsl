@@ -105,6 +105,13 @@ void main(uint3 id : SV_DispatchThreadID) {
     float3 e = PI * sum / float(rays);  // cosine-weighted: E = pi * the mean radiance
     // OpenRFG64: the emitters' light, sampled toward them (GI.Emitters), at most GI.Clamp x pi
     e += PI * ray_clamp(emitter_light(origin, ns, hash((id.x * 2654435761u) ^ (id.y * 40503u) ^ (shadow.w * 977u) ^ 0xA511E9B3u)) / PI);
+    // OpenRFG (VOM) test, RFGRT_LIGHTS_DEBUG (emitter_head.w bits 16-17): the GI's light is only the traced lights' (the
+    // game's lights, Lights.PathTraced): 1 without their shadows, 2 as emitter_light gives it (shadowed, with the emitters)
+    const uint lightsDebug = (emitter_head.w >> 16) & 3u;
+    if (lightsDebug == 1u)
+        e = traced_unshadowed(origin, ns);
+    else if (lightsDebug == 2u)
+        e = emitter_light(origin, ns, hash((id.x * 2654435761u) ^ (id.y * 40503u) ^ (shadow.w * 977u) ^ 0xA511E9B3u));
     // OpenRFG64: nothing not finite goes on into the history and the denoiser's (it stayed there, the light tinted)
     if (!all(isfinite(e))) e = float3(0.0, 0.0, 0.0);
     traced[id.xy] = float4(e, 1.0);

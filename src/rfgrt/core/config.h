@@ -184,6 +184,9 @@ struct Config {
     bool lights_enabled = false;   // the visible point and spot lights get ray-traced shadow masks, at t15 for their passes
     int lights_max = 16;           // masks: the nearest lights get one, the others go unshadowed (no longer by the sun's)
     double lights_fixture = 0.3;   // metres around a light within which nothing shadows it (its lamp)
+    // OpenRFG (VOM) Lights.PathTraced: the game's point and spot lights path traced (mirror/traced_lights.h), their light
+    // passes not drawn (VOM's renderer hands them over); 0: drawn by the game, shadowed by Lights.Enabled's masks
+    bool lights_path_traced = false;
 
     // [Test]
     bool auto_load_save = false;  // main menu -> Load Game -> most recent save, without input
