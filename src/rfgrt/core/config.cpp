@@ -149,6 +149,7 @@ Config load_config(const std::wstring& ini) {
     c.fog_indoor_dust_light = get_double(ini, L"Fog", L"IndoorDustLight", 1.0);
     c.fog_sky_haze = get_int(ini, L"Fog", L"SkyHaze", 1) != 0;
     c.fog_bounce = get_double(ini, L"Fog", L"Bounce", 0.0);  // OpenRFG (VOM)
+    c.fog_lights_surfaces = get_double(ini, L"Fog", L"LightsSurfaces", 0.0);  // OpenRFG (VOM)
     c.gi_denoiser = get_int(ini, L"GI", L"Denoiser", 2);
     c.dlss_mode = get_int(ini, L"DLSS", L"Mode", 1);
     c.fg_enabled = get_int(ini, L"FrameGeneration", L"Enabled", 0) != 0;

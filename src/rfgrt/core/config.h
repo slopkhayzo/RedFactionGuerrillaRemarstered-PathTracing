@@ -148,6 +148,9 @@ struct Config {
     // OpenRFG (VOM) Fog.Bounce: how much the light the surfaces around send into the air lights the fog (what a ray from
     // the air meets: the game's colour there, its glow, the screens' pictures; 0 none, 1 as traced)
     double fog_bounce = 0.0;
+    // OpenRFG (VOM) Fog.LightsSurfaces: how much the fog's light lights the surfaces around it (a sunlit shaft the floor
+    // and the walls beside it); 0 none, 1 as traced
+    double fog_lights_surfaces = 0.0;
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)

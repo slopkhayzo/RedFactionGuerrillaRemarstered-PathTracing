@@ -1497,6 +1497,9 @@ int run(const RunParams& p) {
                             dev->CreateShaderResourceView(set.fog_vis[1 - w], &visSrv3, at(kTableFogInject + 6 * w + 3));
                             dev->CreateUnorderedAccessView(set.fog_vis[w], nullptr, &visUav3, at(kTableFogInject + 6 * w + 5));
                             depths(kTableFogIntegrate + 6 * w);
+                            // OpenRFG (VOM) Fog.LightsSurfaces: the GI's rays read the previous frame's grid (gi_trace.hlsl
+                            // fog_vis_a, fog_vis_b at t3 and t4; no pass on that table reads those otherwise)
+                            dev->CreateShaderResourceView(set.fog_vis[w], &visSrv3, at(kTableGiTrace + 3 + w));
                             dev->CreateShaderResourceView(set.fog_vis[w], &visSrv3, at(kTableFogIntegrate + 6 * w + 3));
                             dev->CreateUnorderedAccessView(set.fog_ratio, nullptr, &ratioUav3, at(kTableFogIntegrate + 6 * w + 5));
                         }
@@ -2199,6 +2202,7 @@ int run(const RunParams& p) {
                         memcpy(g.terrain, b->terrain_albedo, sizeof(float) * 3);  // the terrain's albedo (GI.TerrainAlbedo)
                         g.terrain[3] = b->gi_clamp;  // OpenRFG64 GI.Clamp (trace_common.hlsli ray_clamp)
                         const bool fogSet = fogApplyPso && set.fog && set.fog_ratio;
+                        bool fogToGi = false;  // OpenRFG (VOM) Fog.LightsSurfaces: the GI's rays read the previous frame's grid (below)
                         // the game's fog (frame_scene.h: fogDistance = (b, a, -, c)): the volumetric fog's, and what fades
                         // the glass's reflections
                         g.fog[0] = h->fog_distance[1] * (b->fog_density >= 0.0f ? b->fog_density : 1.0f);
@@ -2238,6 +2242,9 @@ int run(const RunParams& p) {
                             g.fog3[2] = fogHistory && historyValid ? 1.0f : 0.0f;
                             g.fog3[3] = float(b->fog_history > 0 ? b->fog_history : 20);
                             g.fog4[0] = float(b->fog_rays > 0 ? b->fog_rays : 1);
+                            // OpenRFG (VOM) Fog.LightsSurfaces: with the fog lit and its previous grid there (fog_vis[1 - fogOut])
+                            fogToGi = std::isfinite(b->fog_lights_surfaces) && b->fog_lights_surfaces > 0.0f && g.fog3[2] != 0.0f &&
+                                      (g.fog[0] > 0.0f || g.probe[2] > 0.0f);
                             g.fog4[1] = b->fog_filter ? 1.0f : 0.0f;
                             g.fog4[3] = b->fog_walls ? 1.0f : 0.0f;
                             // OpenRFG64 Fog.SkyHaze: the far plane the sky is fogged at (cloud2.w, the one spare constant;
@@ -2355,7 +2362,9 @@ int run(const RunParams& p) {
                             // OpenRFG (VOM): then the fog's row (emitters.hlsli emitter_fog): x Fog.Bounce
                             constexpr size_t kFogRowAt = kLightsAt + sizeof(rfgrt_frame::TracedLight) * rfgrt_frame::kMaxTracedLights;
                             static_assert(kFogRowAt % 16 == 0 && kFogRowAt + 16 <= kEmitterCbBytes, "emitter cb: the fog's row");
-                            const float fogRow[4] = {std::isfinite(b->fog_bounce) && b->fog_bounce > 0.0f ? b->fog_bounce : 0.0f, 0.0f, 0.0f, 0.0f};
+                            // (y Fog.LightsSurfaces, z the grid the GI's rays read: gi_trace.hlsl fog_along)
+                            const float fogRow[4] = {std::isfinite(b->fog_bounce) && b->fog_bounce > 0.0f ? b->fog_bounce : 0.0f,
+                                                     fogToGi ? b->fog_lights_surfaces : 0.0f, fogToGi ? float(1 - fogOut) : -1.0f, 0.0f};
                             memcpy(ec + kFogRowAt, fogRow, sizeof(fogRow));
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }
@@ -2399,6 +2408,11 @@ int run(const RunParams& p) {
                             cl->ResourceBarrier(1, &all);
                         }
                         cl->EndQuery(qheap, D3D12_QUERY_TYPE_TIMESTAMP, UINT(k * kStamps + 9));
+                        if (fogToGi) {  // OpenRFG (VOM): the previous frame's fog grid read by the rays (else before the fog's pass)
+                            const D3D12_RESOURCE_BARRIER fg = transition(set.fog_vis[1 - fogOut], D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                                                                         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                            cl->ResourceBarrier(1, &fg);
+                        }
                         cl->SetPipelineState(giTracePso);
                         cl->SetComputeRootDescriptorTable(0, table(kTableGiTrace));
                         if (rrUse && set.rr_normal) cl->SetComputeRootDescriptorTable(12, table(kTableRrGuides + 3));  // OpenRFG (VOM): u7
@@ -2465,7 +2479,7 @@ int run(const RunParams& p) {
                             const bool lit = g.fog[0] > 0.0f || g.probe[2] > 0.0f;
                             if (lit) {
                                 const D3D12_RESOURCE_BARRIER f0 = transition(set.fog_vis[1 - fogOut], uav, srv);
-                                cl->ResourceBarrier(1, &f0);
+                                if (!fogToGi) cl->ResourceBarrier(1, &f0);  // (OpenRFG VOM: else before the GI's rays)
                                 cl->SetPipelineState(fogInjectPso);
                                 cl->SetComputeRootDescriptorTable(0, table(kTableFogInject + 6 * UINT(fogOut)));
                                 cl->Dispatch((set.fog_x + 3) / 4, (set.fog_y + 3) / 4, kFogSlices / 4);

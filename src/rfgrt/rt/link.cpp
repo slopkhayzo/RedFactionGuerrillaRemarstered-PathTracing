@@ -190,6 +190,7 @@ bool Link::create_region() {
     block_->fog_dust_light = opt_.fog_dust_light;
     block_->fog_sky_haze = opt_.fog_sky_haze ? 1 : 0;
     block_->fog_bounce = opt_.fog_bounce;  // OpenRFG (VOM)
+    block_->fog_lights_surfaces = opt_.fog_lights_surfaces;  // OpenRFG (VOM)
     block_->gi_sky_drawn = opt_.gi_sky_drawn;
     block_->refl_enabled = opt_.refl_enabled ? 1 : 0;
     block_->refl_length = opt_.refl_length;
