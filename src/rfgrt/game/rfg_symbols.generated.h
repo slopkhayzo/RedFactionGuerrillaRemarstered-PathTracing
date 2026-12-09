@@ -279,6 +279,9 @@ inline uint32_t LightList_data = 0x4;  // pool_list<rl_light *>::elt: rl_light**
 inline uint32_t LightList_count = 0xC;  // pool_list<rl_light *>::num: int
 inline uint32_t Light_attenuationEnd = 0xE0;  // rl_light::m_attenuation_end: float
 inline uint32_t Light_worldMatrix = 0x8;  // rl_light::m_world_matrix: matrix43
+inline uint32_t Light_attenuationStart = 0xDC;  // rl_light::m_attenuation_start: float
+inline uint32_t Light_hotspotSize = 0xE8;  // rl_light::m_hotspot_size: float
+inline uint32_t Light_hotspotFalloffSize = 0xE4;  // rl_light::m_hotspot_falloff_size: float
 }  // namespace off
 
 // Every value above in each build, in the order of kBuilds.
@@ -539,6 +542,9 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::LightList_count, {0xC, 0xC}},
     {&off::Light_attenuationEnd, {0xE0, 0xE0}},
     {&off::Light_worldMatrix, {0x8, 0x8}},
+    {&off::Light_attenuationStart, {0xDC, 0xDC}},
+    {&off::Light_hotspotSize, {0xE8, 0xE8}},
+    {&off::Light_hotspotFalloffSize, {0xE4, 0xE4}},
 };
 
 // Code size of each function above (call-site range checks: return address - rva < size).

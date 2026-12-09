@@ -304,6 +304,11 @@ field pool_list<rl_light *>::elt as LightList_data
 field pool_list<rl_light *>::num as LightList_count
 field rl_light::m_attenuation_end as Light_attenuationEnd
 field rl_light::m_world_matrix as Light_worldMatrix
+# Lights.PathTraced in a game that does not hand its lights over itself (render/lights.cpp does it there): the light
+# pass's attenuation start and a spot's hot spot (rl_light::fillLightingFragmentShaderData, createHotSpotInfo)
+field rl_light::m_attenuation_start as Light_attenuationStart
+field rl_light::m_hotspot_size as Light_hotspotSize
+field rl_light::m_hotspot_falloff_size as Light_hotspotFalloffSize
 
 # the display menu's rows for the plugin's settings (menu/display_rows.h): set_detail_page makes a page's menu (the
 # general page's rows through display_info_update_menu), display_menu_enter opens the display menu, display_hint_callback
