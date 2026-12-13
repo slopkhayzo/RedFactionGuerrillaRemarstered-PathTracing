@@ -52,6 +52,7 @@ namespace rtcore {
 namespace {
 
 constexpr int kRing = 3;            // frames in flight: command allocators, readback slots
+constexpr unsigned kDrainMs = 5000;  // the stop: the queued frames to finish (past the driver's own 2 s limit for a hung GPU)
 constexpr uint32_t kCounts = 1024;  // per slot: 5 pixel classes (of 8), 16 depth-ratio buckets, 8 spare, 32 samples x 3;
                                     // with GI, the GI census from uint 100 (gi_trace.hlsl, Telemetry.GiCensus); OpenRFG
                                     // (VOM): the probe's traced lights from uint 128 (probe.hlsl)
@@ -3063,9 +3064,18 @@ int run(const RunParams& p) {
     // UINT64_MAX), and the plugin releases its own waits on fence B once this thread has ended.
     if (!lost) {
         fenceA->Signal(1ull << 62);
-        if (sig > 0) {
-            fenceB->SetEventOnCompletion(UINT64(sig), fenceEvent);
-            if (WaitForSingleObject(fenceEvent, 1000) != WAIT_OBJECT_0) logf("the frame queue did not drain within 1 s");
+        // Fence B's value says when, not the event: while the loop above waits for a ring slot (the GPU the limit) an older
+        // frame's completion is registered on fenceEvent too. Woken by that one, the stop released what the last frame or
+        // two were still using on the GPU: errors in the driver (nvlddmkm 153) at nearly every stop made while playing and 5 s
+        // to stop instead of 0.2; a hang the driver did not recover from once began with such a stop too.
+        if (sig > 0) fenceB->SetEventOnCompletion(UINT64(sig), fenceEvent);
+        const ULONGLONG drainFrom = GetTickCount64();
+        while (fenceB->GetCompletedValue() < UINT64(sig) && GetTickCount64() - drainFrom < kDrainMs)
+            WaitForSingleObject(fenceEvent, 20);
+        if (fenceB->GetCompletedValue() < UINT64(sig)) {
+            logf("the frame queue did not drain within %u s: nothing is released (the GPU may still be using it)", kDrainMs / 1000);
+            b->host_state = rfgrt_ipc::kHostExited;
+            return 1;
         }
     }
     scene.set_frames(0, UINT64(sig));
