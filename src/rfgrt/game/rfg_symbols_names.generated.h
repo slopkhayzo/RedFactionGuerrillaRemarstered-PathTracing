@@ -258,6 +258,7 @@ inline ::openrfg64::Name kOpenRFG64Names[] = {
     {&rva::ui_menu_enable_menu_item, 'f', "ui_menu_enable_menu_item", nullptr, "(int, int, bool)", &size::ui_menu_enable_menu_item, 0},
     {&rva::ui_menu_get_total_item_count, 'f', "ui_menu_get_total_item_count", nullptr, "(int)", &size::ui_menu_get_total_item_count, 0},
     {&rva::gameseq_push_state, 'f', "gameseq_push_state", nullptr, "(enum game_state, bool, bool)", &size::gameseq_push_state, 0},
+    {&rva::gameseq_set_state, 'f', "gameseq_set_state", nullptr, "(enum game_state, bool)", &size::gameseq_set_state, 0},
     {&rva::Menu_handle_doptions, 'v', "Menu_handle_doptions", nullptr, nullptr, nullptr, 0},
     {&rva::Doc_handle_main, 'v', "Doc_handle_main", nullptr, nullptr, nullptr, 0},
     {&rva::Localization_hash, 'v', "Localization_hash", nullptr, nullptr, nullptr, 0},

@@ -83,6 +83,7 @@ inline uint32_t ui_menu_add_bool_item = 0x004B91D0;  // Steam 0x004B91D0; ui_men
 inline uint32_t ui_menu_enable_menu_item = 0x004B8E70;  // Steam 0x004B8E70; ui_menu_enable_menu_item, 87 bytes: void __cdecl(int, int, bool)
 inline uint32_t ui_menu_get_total_item_count = 0x004B9540;  // Steam 0x004B9540; ui_menu_get_total_item_count, 58 bytes: int __cdecl(int)
 inline uint32_t gameseq_push_state = 0x003D87E0;  // Steam 0x003D87C0; gameseq_push_state, 166 bytes: void __cdecl(enum game_state, bool, bool)
+inline uint32_t gameseq_set_state = 0x003D8730;  // Steam 0x003D8710; gameseq_set_state, 165 bytes: void __cdecl(enum game_state, bool)
 inline uint32_t LocalizationHash_get = 0x004BD690;  // Steam 0x004BD690; data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::get, 106 bytes: bool __thiscall data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::(uint, wchar**)
 inline uint32_t LocalizationHash_insert = 0x004CDDF0;  // Steam 0x004CDE10; data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::insert_key_data, 57 bytes: bool __thiscall data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::(uint, wchar**)
 
@@ -351,6 +352,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::ui_menu_enable_menu_item, {0x004B8E70, 0x004B8E70}},
     {&rva::ui_menu_get_total_item_count, {0x004B9540, 0x004B9540}},
     {&rva::gameseq_push_state, {0x003D87E0, 0x003D87C0}},
+    {&rva::gameseq_set_state, {0x003D8730, 0x003D8710}},
     {&rva::LocalizationHash_get, {0x004BD690, 0x004BD690}},
     {&rva::LocalizationHash_insert, {0x004CDDF0, 0x004CDE10}},
     {&rva::Keen_input_system, {0x018E76C0, 0x018E86C0}},
@@ -611,6 +613,7 @@ inline uint32_t ui_menu_add_bool_item = 142;
 inline uint32_t ui_menu_enable_menu_item = 87;
 inline uint32_t ui_menu_get_total_item_count = 58;
 inline uint32_t gameseq_push_state = 166;
+inline uint32_t gameseq_set_state = 165;
 inline uint32_t LocalizationHash_get = 106;
 inline uint32_t LocalizationHash_insert = 57;
 }  // namespace size

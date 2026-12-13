@@ -202,6 +202,8 @@ struct Config {
     bool ignore_focus = false;    // the game keeps running when its window is not in front (no quick pause)
     int exit_after_main_menu_s = 0;
     int exit_after_gameplay_s = 0;
+    int quit_after_gameplay_s = 0;  // the game's own quit at this gameplay second, as from its menu (its shutdown, its
+                                    // window destroyed, exit(), the libraries unloaded; the Exit ones end the process)
     int exit_after_s = 0;         // watchdog: the session ends after this long whatever happens
     std::vector<double> shots_at; // screenshots at these gameplay seconds (shot_<s>.png in the session folder)
     double kill_host_at_s = 0;    // ends the host at this gameplay second (tests the fallback)

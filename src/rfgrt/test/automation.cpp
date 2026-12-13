@@ -25,7 +25,7 @@ namespace automation {
 namespace {
 
 constexpr int GS_MAINMENU = 0, GS_GAMEPLAY = 1, GS_PLAYER_DEATH_OPTIONS = 16, GS_WRECKING_CREW_MAIN_MENU = 19,
-              GS_INGAME_HANDBOOK_HUD = 43, GS_SAVE_LOAD_SCREEN = 50;
+              GS_INGAME_HANDBOOK_HUD = 43, GS_SAVE_LOAD_SCREEN = 50, GS_SHUTDOWN = 56;
 constexpr int kMainMenuLoadGame = 1;               // main_menu_handle_selection's argument
 constexpr int kMainMenuWreckingCrew = 2;           // (the PhysX project's replays start their matches so)
 constexpr int kWcMenuLoaded = 1;                   // wc_shell_info::state MMS_WC_LOADED: the menu's data is in
@@ -343,6 +343,14 @@ void on_frame(int state) {
         session::exit_now("automation: the player died (unattended run)");
     if (g_cfg.exit_after_gameplay_s > 0 && state == GS_GAMEPLAY && gameplay_s >= g_cfg.exit_after_gameplay_s)
         session::exit_now("ExitAfterGameplaySeconds elapsed");
+    // Test.QuitAfterGameplaySeconds: what the main menu's exit box does once accepted. The exits above end the process where
+    // it is: what goes wrong in the game's own shutdown, its window's end, exit() and the libraries' unloading never shows.
+    static bool quit = false;
+    if (g_cfg.quit_after_gameplay_s > 0 && !quit && state == GS_GAMEPLAY && gameplay_s >= g_cfg.quit_after_gameplay_s) {
+        quit = true;
+        LOG("automation: the game quits by itself (Test.QuitAfterGameplaySeconds)");
+        rfg::fn<void(__cdecl*)(int, bool)>(rfg::rva::gameseq_set_state)(GS_SHUTDOWN, true);
+    }
 }
 
 }  // namespace
