@@ -3,8 +3,9 @@
 // the GI and the volumetric fog sample them with the emitters (rtcore emitters.hlsli), soft-shadowed by their rays, and
 // VOM's render_lighting_passes draws no light pass for them (it hands them over through rfgrt_scene_lights, main.cpp,
 // as it would have drawn them: their distance fade in their colour). In a game that does not (rfg.exe, OpenRFG64), the
-// plugin's hook on render_lighting_passes does the same (render/lights.cpp). The headlights, the street lamps, the
-// rooms' lamps: they light the fog too, their beams in it.
+// plugin's hook on render_lighting_passes does the same (render/lights.cpp). The explosions, the lamps placed in the
+// levels and, in VOM, the headlights (OpenRFG's Dynamic Lights gives each car a spot light; in rfg.exe they are coronas
+// only): they light the fog too, the headlights' beams in it.
 #include <cstdint>
 
 struct rfgrt_scene_light;
