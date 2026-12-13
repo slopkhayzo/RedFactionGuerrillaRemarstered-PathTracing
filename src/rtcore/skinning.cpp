@@ -73,8 +73,8 @@ bool Skinning::init(ID3D12Device5* dev, int ring, uint32_t max_skins, uint32_t m
         return true;
     }
     // The skinning pass: bind-pose positions, skin and palette (root SRVs t0-t2), posed positions (root UAV u0),
-    // vertex and bone counts (b0).
-    D3D12_ROOT_PARAMETER params[5]{};
+    // vertex and bone counts (b0). OpenRFG (VOM): the bind pose's vertex normals (t3) and the posed ones (u1).
+    D3D12_ROOT_PARAMETER params[7]{};
     for (UINT i = 0; i < 3; ++i) {
         params[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
         params[i].Descriptor = {i, 0};
@@ -83,7 +83,11 @@ bool Skinning::init(ID3D12Device5* dev, int ring, uint32_t max_skins, uint32_t m
     params[3].Descriptor = {0, 0};
     params[4].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
     params[4].Constants = {0, 0, 4};
-    const D3D12_ROOT_SIGNATURE_DESC rsd{5, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
+    params[5].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    params[5].Descriptor = {3, 0};
+    params[6].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    params[6].Descriptor = {1, 0};
+    const D3D12_ROOT_SIGNATURE_DESC rsd{7, params, 0, nullptr, D3D12_ROOT_SIGNATURE_FLAG_NONE};
     ID3DBlob *blob = nullptr, *err = nullptr;
     if (SUCCEEDED(D3D12SerializeRootSignature(&rsd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &err)))
         dev_->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&rs_));
@@ -108,6 +112,28 @@ bool Skinning::init(ID3D12Device5* dev, int ring, uint32_t max_skins, uint32_t m
         return false;
     }
     override_.assign(max_instances, 0);
+    // OpenRFG (VOM): the posed normals' pools and their table (without them the GI keeps the flat normal on characters)
+    max_instances_ = max_instances;
+    written_.assign(size_t(ring_), {});
+    table_ = make_buffer(dev_, D3D12_HEAP_TYPE_UPLOAD, uint64_t(ring_) * max_instances_ * 4, D3D12_RESOURCE_FLAG_NONE,
+                         D3D12_RESOURCE_STATE_GENERIC_READ, L"rtcore posed normals table");
+    if (table_ && SUCCEEDED(table_->Map(0, &none, reinterpret_cast<void**>(&table_cpu_)))) {
+        memset(table_cpu_, 0, size_t(ring_) * max_instances_ * 4);
+        for (int s = 0; s < ring_; ++s) {
+            ID3D12Resource* r = make_buffer(dev_, D3D12_HEAP_TYPE_DEFAULT, kPosedNormalBytes, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                                            D3D12_RESOURCE_STATE_COMMON, L"rtcore posed normals");
+            if (!r) break;
+            normals_.push_back(r);
+        }
+    }
+    if (int(normals_.size()) != ring_) {
+        for (ID3D12Resource*& r : normals_) release_ptr(r);
+        normals_.clear();
+        if (table_ && table_cpu_) table_->Unmap(0, nullptr);
+        table_cpu_ = nullptr;
+        release_ptr(table_);
+        logf("skinning: no posed normals (a buffer failed): the GI keeps the flat normal on characters");
+    }
     ready_ = true;
     logf("skinning: ready (%u palettes and %u bones a frame scene)", max_skins_, max_bones_);
     return true;
@@ -180,6 +206,15 @@ void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
     overridden_.clear();
     work_.clear();
     first_builds_.clear();
+    // OpenRFG (VOM): this slot's posed normals table, as nothing posed, before this frame scene's are set
+    const bool normals_on = table_cpu_ && slot >= 0 && slot < int(normals_.size());
+    if (normals_on) {
+        uint32_t* row = table_cpu_ + size_t(slot) * max_instances_;
+        for (uint32_t i : written_[size_t(slot)]) row[i] = 0;
+        written_[size_t(slot)].clear();
+    }
+    uint64_t normals_cursor = 0;
+    bool normals_written = false;
     if (!ready_ || !h) return;
     const uint32_t skins = std::min(h->skin_count, std::min(max_skins, max_skins_));
     if (!skins) return;
@@ -221,7 +256,28 @@ void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
         cl->SetComputeRootShaderResourceView(1, v.skin);
         cl->SetComputeRootShaderResourceView(2, bones_va + uint64_t(s.first_bone) * sizeof(rfgrt_frame::Bone));
         cl->SetComputeRootUnorderedAccessView(3, p.vertices->GetGPUVirtualAddress());
-        const uint32_t c[4] = {v.vertex_count, s.bone_count, 0, 0};
+        // OpenRFG (VOM): its normals posed too, into this slot's pool, where its mesh has them and the pool has room
+        uint32_t normals_at = 0xFFFFFFFFu;
+        if (normals_on && v.uv_normals && s.instance < max_instances_) {
+            const uint64_t bytes = (uint64_t(v.vertex_count) * 4 + 255) & ~uint64_t(255);
+            if (normals_cursor + bytes <= kPosedNormalBytes) {
+                normals_at = uint32_t(normals_cursor / 4);
+                normals_cursor += bytes;
+            } else {
+                ++stats_.normals_full;
+            }
+        }
+        cl->SetComputeRootShaderResourceView(5, normals_at != 0xFFFFFFFFu ? v.uv_normals : v.positions);
+        cl->SetComputeRootUnorderedAccessView(6, normals_at != 0xFFFFFFFFu
+                                                     ? normals_[size_t(slot)]->GetGPUVirtualAddress() + uint64_t(normals_at) * 4
+                                                     : p.vertices->GetGPUVirtualAddress());
+        if (normals_at != 0xFFFFFFFFu) {
+            table_cpu_[size_t(slot) * max_instances_ + s.instance] = normals_at + 1;
+            written_[size_t(slot)].push_back(s.instance);
+            normals_written = true;
+            ++stats_.normals_posed;
+        }
+        const uint32_t c[4] = {v.vertex_count, s.bone_count, normals_at != 0xFFFFFFFFu ? 1u : 0u, 0};
         cl->SetComputeRoot32BitConstants(4, 4, c, 0);
         cl->Dispatch((v.vertex_count + 63) / 64, 1, 1);
         work_.push_back({&p, v, s.instance, !p.built});
@@ -233,6 +289,8 @@ void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
     barriers_.clear();
     for (const Work& w : work_)
         barriers_.push_back(transition(w.posed->vertices, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
+    if (normals_written)  // OpenRFG (VOM): the posed normals, for the GI's reads after
+        barriers_.push_back(transition(normals_[size_t(slot)], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
     cl->ResourceBarrier(UINT(barriers_.size()), barriers_.data());
     for (const Work& w : work_) {
         geometry(*w.posed, w.view, descs_);
@@ -267,6 +325,16 @@ void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
     cl->ResourceBarrier(1, &b);
 }
 
+D3D12_GPU_VIRTUAL_ADDRESS Skinning::posed_table(int slot) const {
+    if (!table_ || slot < 0 || slot >= int(normals_.size())) return 0;
+    return table_->GetGPUVirtualAddress() + uint64_t(slot) * max_instances_ * 4;
+}
+
+D3D12_GPU_VIRTUAL_ADDRESS Skinning::posed_normals(int slot) const {
+    if (!table_ || slot < 0 || slot >= int(normals_.size())) return 0;
+    return normals_[size_t(slot)]->GetGPUVirtualAddress();
+}
+
 void Skinning::commit() {
     for (Posed* p : first_builds_) p->built = true;
     first_builds_.clear();
@@ -295,6 +363,11 @@ void Skinning::release() {
     posed_.clear();
     for (Retired& r : retired_) r.r->Release();
     retired_.clear();
+    for (ID3D12Resource*& r : normals_) release_ptr(r);  // OpenRFG (VOM)
+    normals_.clear();
+    if (table_ && table_cpu_) table_->Unmap(0, nullptr);
+    table_cpu_ = nullptr;
+    release_ptr(table_);
     if (bones_ && bones_cpu_) bones_->Unmap(0, nullptr);
     bones_cpu_ = nullptr;
     release_ptr(bones_);
@@ -306,6 +379,9 @@ void Skinning::release() {
 void Skinning::log_stats() {
     if (!ready_) return;
     const double f = stats_.frames ? double(stats_.frames) : 1.0;
+    logf("skinning: their vertex normals posed with them %.1f a frame (OpenRFG VOM: the GI's smooth normals), left out for a "
+         "full pool %llu", double(stats_.normals_posed) / (stats_.frames ? double(stats_.frames) : 1.0),
+         static_cast<unsigned long long>(stats_.normals_full));
     logf("skinning: %.1f skinned instances posed a frame (%.0f bones), %llu BLAS built, %llu refits; left in their bind pose: %llu "
          "without their mesh's bind pose on the GPU, %llu malformed records, %llu failed allocations; %zu posed instances kept, "
          "%llu released",

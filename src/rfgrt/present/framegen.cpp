@@ -35,6 +35,7 @@ constexpr unsigned kIdlePresents = 30;
 struct Api {
     HMODULE module = nullptr;
     PFun_slInit* init{};
+    PFun_slShutdown* shutdown{};
     PFun_slSetD3DDevice* set_device{};
     PFun_slUpgradeInterface* upgrade{};
     PFun_slIsFeatureSupported* is_supported{};
@@ -52,6 +53,7 @@ struct Api {
 struct State {
     Api api;
     bool tried = false;
+    bool started = false;             // slInit done: slShutdown is owed
     bool loaded = false;
     bool supported = false;           // DLSS-G on this adapter
     std::atomic<bool> wanted{false};
@@ -171,6 +173,11 @@ void apply_reflex() {
     if (r != sl::Result::eOk) LOG("frame generation: slReflexSetOptions failed (result %d)", int(r));
 }
 
+// DLSS-G makes its buffers for the size of the frame and of the depth and motion it goes on with (no dynamic resolution
+// flag) and keeps them while it runs. Those sizes change only where it is paused: DLSS and frame generation change from
+// the main menu only (both menus: a DLSS mode changed in a level left it reading the new size's motion wrongly), and a
+// level's load pauses it (no inputs), after which it goes on made for the level's size. Making it again mid-level when
+// the size changed (5350e1d, then 74a8eca) was taken out for that rule: 5350e1d's froze the GPU (2026-11-27).
 void apply_mode() {
     const bool on = s.wanted.load() && s.supported && s.presents_without_inputs < kIdlePresents;
     if (s.applied_once && on == s.applied) return;
@@ -235,7 +242,7 @@ bool load(ID3D12Device* device) {
         LOG("frame generation: %s (error %lu): unavailable", s.unavailable.c_str(), GetLastError());
         return false;
     }
-    if (!exported("slInit", s.api.init) || !exported("slSetD3DDevice", s.api.set_device) ||
+    if (!exported("slInit", s.api.init) || !exported("slShutdown", s.api.shutdown) || !exported("slSetD3DDevice", s.api.set_device) ||
         !exported("slUpgradeInterface", s.api.upgrade) || !exported("slIsFeatureSupported", s.api.is_supported) ||
         !exported("slGetFeatureFunction", s.api.get_function) || !exported("slGetNewFrameToken", s.api.new_frame) ||
         !exported("slSetConstants", s.api.set_constants) || !exported("slSetTagForFrame", s.api.set_tag))
@@ -262,6 +269,7 @@ bool load(ID3D12Device* device) {
         LOG("frame generation: %s (result %d): unavailable", s.unavailable.c_str(), int(r));
         return false;
     }
+    s.started = true;
     r = s.api.set_device(device);
     if (r != sl::Result::eOk) {
         s.unavailable = "NVIDIA Streamline refused the device (slSetD3DDevice)";
@@ -288,6 +296,7 @@ bool load(ID3D12Device* device) {
 }
 
 bool loaded() { return s.loaded; }
+bool started() { return s.started; }
 
 bool upgrade(void** interface_pointer) {
     if (!s.loaded || !interface_pointer || !*interface_pointer) return false;
@@ -422,6 +431,14 @@ void suspend() {
     LOG("frame generation: DLSS-G off (the presenter gave the game's presents back)");
 }
 
+void shut_down() {
+    if (!s.started) return;
+    s.started = s.loaded = s.supported = s.applied = false;
+    s.frame = nullptr;
+    const sl::Result r = s.api.shutdown();
+    if (r != sl::Result::eOk) LOG("frame generation: slShutdown failed (result %d)", int(r));
+}
+
 }  // namespace framegen
 
 #else  // built without the Streamline SDK
@@ -430,6 +447,7 @@ namespace framegen {
 
 bool load(ID3D12Device*) { return false; }
 bool loaded() { return false; }
+bool started() { return false; }
 bool upgrade(void**) { return false; }
 void set_wanted(bool) {}
 bool enabled() { return false; }
@@ -441,6 +459,7 @@ void before_present() {}
 void after_present() {}
 void report(double) {}
 void suspend() {}
+void shut_down() {}
 
 }  // namespace framegen
 

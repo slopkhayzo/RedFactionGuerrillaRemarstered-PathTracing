@@ -168,7 +168,8 @@ struct State {
     LARGE_INTEGER report_from{};
     uint64_t presents = 0, with_inputs = 0, occluded = 0;
     double present_ms_sum = 0.0, present_ms_max = 0.0;
-} s;
+};
+State& s = *new State;  // never destroyed: shut_down releases what has to go before the process's exit, in order
 
 void fail(const char* reason) {
     LOG("present: %s: the game presents from now on", reason);
@@ -683,6 +684,21 @@ bool present_frame() {
     return true;
 }
 
+// The end, in order: DLSS-G off, our frames done, our swap chain, then Streamline, while its plugins, NGX and their threads
+// run (framegen::shut_down says what leaving it to the process's exit does).
+void shut_down() {
+    LARGE_INTEGER start;
+    QueryPerformanceCounter(&start);
+    if (s.streamline) framegen::suspend();
+    if (s.queue && s.done && !wait_idle()) {
+        LOG("present: our last frames are not done: the rest is left to the process's exit");
+        return;
+    }
+    s.chain.Reset();
+    framegen::shut_down();
+    LOG("present: our swap chain and Streamline ended in %.0f ms", ms_since(start));
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -738,7 +754,7 @@ int wmain(int argc, wchar_t** argv) {
         if (b.helper_state == 2) break;
     }
     LOG("present: done (%s)", b.quit ? "the plugin asked" : b.helper_state == 2 ? "broken" : "the game's window is gone");
-    if (s.queue && s.done) wait_idle();
+    shut_down();
     if (const HWND child = g_child.load()) PostMessageW(child, WM_CLOSE, 0, 0);
     return 0;
 }

@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdio>
@@ -18,9 +19,12 @@
 #include "frame_scene.h"
 #include "game/rfg.h"
 #include "hooks/hooks.h"
+#include "mirror/screen_quads.h"
+#include "mirror/traced_lights.h"
 #include "mirror/geometry.h"
 #include "mirror/textures.h"
 #include "render/gi.h"
+#include "render/emitters.h"
 #include "render/lights.h"
 #include "rt/link.h"
 #include "scene_ring.h"
@@ -46,18 +50,30 @@ std::unordered_map<const uint8_t*, BuildingCache> g_buildings;
 // Glass: which of an instance's materials are transparent (rl_material_data::mat_flags bit 0, as
 // rl_material::get_is_transparent reads it), bit i for its material map's entry i (the first 32); the core lets rays
 // through what they draw (tlas.cpp). Kept per material map, checked against its entries' array and count each time and
-// asked again every 256 scenes (another map made where a freed one was). On the render thread only.
+// asked again every 256 scenes (another map made where a freed one was). On the render thread only. Where the flag
+// cannot tell (an object made to fade in and out has every material flagged so: the vehicles), the glass is what draws
+// with the plain glass's shaders (rfg-glass, rfg-glass-etched: the windows).
 struct GlassEntry {
     const void* materials = nullptr;
     uint32_t num = 0, mask = 0;
     uint32_t clear = 0, translucent = 0;  // every entry (the first 32): clear glass, translucent glass
     int64_t scene = -1000000;
+    bool vehicle = false;  // read as a vehicle's
 };
 std::unordered_map<const uint8_t*, GlassEntry> g_glass;
 int64_t g_glass_scene = 0;
 uint64_t g_glass_reads = 0;  // maps read this scene
-uint64_t g_glass_faders = 0;  // maps all transparent, taken for objects that fade (all along)
+uint64_t g_glass_faders = 0;  // maps all transparent, taken for objects that fade (all along; the vehicles' not counted)
+uint64_t g_glass_vehicle_maps = 0, g_glass_by_shader = 0;  // vehicles' maps read; those and the faders' with glass by shader
 bool g_glass_on = true;      // Mirror.Glass
+bool g_cloud_shadows = true;  // GI.CloudShadows
+const void* g_cloud_tex = nullptr;  // the cloud texture whose size is known (snapshot thread)
+uint32_t g_cloud_w = 0, g_cloud_h = 0;
+uint64_t g_cloud_scenes = 0, g_cloud_sent = 0;  // scenes with the game's cloud shadows on; of them, the core with the texture
+float g_cloud_last[4] = {};  // the last ones' scale, scroll, shadow scale and bias (for the log)
+std::vector<double> g_vehicle_glass_at;  // Test.VehicleGlassAt
+size_t g_vehicle_glass_next = 0;
+bool g_vehicle_glass = true;  // the vehicles' windows glass (Test.VehicleGlassAt switches them solid and back)
 int g_probe_key = 0;         // Test.ProbeKey
 double g_probe_at = 0;       // Test.ProbeAt
 int g_probe_at_frame = -1;   // Test.ProbeAtFrame
@@ -98,11 +114,100 @@ const char* const kShaderNames[] = {
     "rfg-vfx-mask-scroll-b", "rfg-vfx-shield", "rfg-vfx-volfog", "rfg-gps_chevron", "rfg-decal-glasscrack",
     "rfg-decal-bloodsplat", "rfg-stitchpiece", "rfg-metal", "rfg-brdf", "rfg-edf-vhc", "rfg-ed-oasisroof", "rfg-radiance",
     "rfg-heat-map", "rfg-orbital", "rfg-mp-nodecal_rimlight", "rfg-nodecal_rimlight", "rfg-blend-std-metal", "rfg-e-metal",
-    "rfg-ed-metal", "rfg-brdf-env", "rfg-skin", "rfg-terrainblend"};
+    "rfg-ed-metal", "rfg-brdf-env", "rfg-skin", "rfg-terrainblend", "rfg-brdf-cloth_rimlight", "rfg-brdf-cloth",
+    "rfg-skinshader",
+    // OpenRFG64: the terrain's and roads' shaders (rl_terrain_renderer.cpp), for the terrain probe
+    "rl_terrain_height_mesh", "rl_terrain_height_mesh_lowlod", "rl_terrain_height_mesh_blend", "rl_terrain_sidemap",
+    "rl_terrain_sidemap_single", "rl_terrain_road_layer2", "rl_terrain_road_layer3", "rl_terrain_road_layer4"};
+constexpr size_t kFirstTerrainShader = 43;  // kShaderNames' index of rl_terrain_height_mesh
+constexpr size_t kFirstRoadShader = 48;     // and of rl_terrain_road_layer2 (the last three)
 constexpr size_t kShaderNameCount = sizeof(kShaderNames) / sizeof(kShaderNames[0]);
-uint32_t g_shader_handles[kShaderNameCount];
+uint32_t g_shader_handles[kShaderNameCount];  // [0] rfg-glass, [1] rfg-glass-etched: also the faders' glass (glass_of)
+constexpr uint32_t kShaderUnread = 0xFFFFFFFDu;  // an entry whose material was not read (no handle is)
 std::mutex g_glass_shader_mutex;
 std::unordered_map<uint32_t, uint64_t> g_glass_shaders;  // shader handle -> transparent or translucent entries read
+std::unordered_map<uint32_t, uint64_t> g_fader_shaders;  // shader handle -> the vehicles' and the faders' entries read
+std::unordered_map<uint32_t, uint64_t> g_skinned_shaders;  // shader handle -> the skinned meshes' (characters') entries
+std::unordered_map<const uint8_t*, const void*> g_skinned_maps;  // their maps read (-> their entries' array)
+
+void lookup_eosglass();
+
+// OpenRFG64 probe (the terrain's and roads' textures for the rays, not made yet): the first few terrain and road
+// materials' textures and constants (textures::log_material_layout), and how many material maps of the meshes walked
+// draw a road shader (whether the roads reach the mirror at all). Snapshot thread only.
+std::vector<uint32_t> g_probed_materials;
+std::unordered_map<const uint8_t*, bool> g_road_maps;  // map -> draws a road shader (each map checked once)
+uint64_t g_road_maps_n = 0, g_road_instances = 0, g_terrain_maps_n = 0;
+
+void probe_material(const char* what, uint32_t handle) {
+    if (g_probed_materials.size() >= 12) return;
+    for (uint32_t h : g_probed_materials)
+        if (h == handle) return;
+    g_probed_materials.push_back(handle);
+    textures::log_material_layout(what, handle);
+}
+
+uint32_t material_shader(uint32_t handle) {
+    using Resolve = uint8_t*(__cdecl*)(uint32_t handle, bool);
+    __try {
+        const uint8_t* m = rfg::fn<Resolve>(rfg::rva::resolve_material_handle)(handle, false);
+        const uint8_t* d = m ? textures::material_data(m) : nullptr;  // (not a pointer yet: as the fault would)
+        return d ? *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader) : 0xFFFFFFFFu;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0xFFFFFFFFu;
+    }
+}
+
+bool is_road_shader(uint32_t shader) {
+    static_assert(kFirstRoadShader + 3 == kShaderNameCount && kFirstTerrainShader + 5 == kFirstRoadShader, "kShaderNames' order");
+    for (size_t k = kFirstRoadShader; k < kShaderNameCount; ++k)
+        if (shader == g_shader_handles[k]) return true;
+    return false;
+}
+
+// A height mesh instance's material map: rl_height_mesh_instance::m_material_map_p, the pointer just before
+// m_sub_mesh_index (0x110 / 0x114 on x86) on either build.
+void probe_terrain(const uint8_t* inst) {
+    if (g_probed_materials.size() >= 12) return;
+    lookup_eosglass();
+    const uint8_t* map = nullptr;
+    __try {
+        map = *reinterpret_cast<const uint8_t* const*>(inst + rfg::off::HeightMesh_subMeshIndex - sizeof(void*));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        map = nullptr;
+    }
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    if (!map || !map_entries(map, &materials, &num)) return;
+    ++g_terrain_maps_n;
+    for (uint32_t i = 0; i < num && i < 3; ++i) probe_material("terrain (height mesh slot)", materials[i]);
+}
+
+void probe_roads(const uint8_t* map) {
+    if (!map) return;
+    auto it = g_road_maps.find(map);
+    if (it != g_road_maps.end()) {
+        if (it->second) ++g_road_instances;
+        return;
+    }
+    if (g_road_maps.size() > 200000) g_road_maps.clear();
+    lookup_eosglass();
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    bool road = false;
+    if (map_entries(map, &materials, &num)) {
+        for (uint32_t i = 0; i < num && i < 32; ++i) {
+            if (!is_road_shader(material_shader(materials[i]))) continue;
+            road = true;
+            probe_material("road", materials[i]);
+        }
+    }
+    g_road_maps.emplace(map, road);
+    if (road) {
+        ++g_road_maps_n;
+        ++g_road_instances;
+    }
+}
 
 void lookup_eosglass() {
     if (g_eosglass_looked) return;
@@ -143,6 +248,12 @@ uint32_t transparent_entries(const uint32_t* materials, uint32_t num, uint32_t* 
             if (!m) continue;
             const uint8_t* d = *reinterpret_cast<const uint8_t* const*>(m + rfg::off::Material_data);
             if (!d) continue;
+            // OpenRFG64: data not a pointer yet (textures::material_data) ends the map's read as the fault reading it
+            // would (the __except below), without the access violation.
+            if (textures::material_data_unset(m)) {
+                *translucent = 0;
+                return 0;
+            }
             const uint32_t shader = *reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_shader);
             if (*reinterpret_cast<const uint32_t*>(d + rfg::off::MaterialData_flags) & 1u)
                 mask |= 1u << i;
@@ -157,10 +268,10 @@ uint32_t transparent_entries(const uint32_t* materials, uint32_t num, uint32_t* 
     }
 }
 
-std::string glass_shaders_described() {
+std::string shaders_described(const std::unordered_map<uint32_t, uint64_t>& counts) {
     std::lock_guard<std::mutex> lock(g_glass_shader_mutex);
     std::string s;
-    for (const auto& [handle, count] : g_glass_shaders) {
+    for (const auto& [handle, count] : counts) {
         const char* name = nullptr;
         for (size_t i = 0; i < kShaderNameCount && !name; ++i)
             if (g_shader_handles[i] == handle) name = kShaderNames[i];
@@ -174,7 +285,147 @@ std::string glass_shaders_described() {
     return s.empty() ? "none" : s;
 }
 
-uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* translucent_out = nullptr) {
+// The game's cloud shadows for the core (frame_scene.h; GI.CloudShadows), as the skybox's update left them this frame
+// (object_skybox.cpp: the overhead clouds' first texture, scrolled with their first layer) and as
+// buildShadowParamsProjectionTexture lays them down: one texture across its size / g_cloudShadowScale / 2 metres,
+// wrapping (its snap to whole tiles around the camera drops out), u = x 2 s / width - 2 s scroll.y, v = z 2 s / height +
+// 2 s scroll.x. None while the core has not got the texture.
+// OpenRFG64: the sky dome's ten colours (frame_scene.h sky_colors), the game's own function's (it blends the districts'
+// and the hours' values and applies their HDR intensity, as object_skybox_update_render_all hands them to rfg-skybox).
+void fill_sky(rfgrt_frame::SlotHeader* h) {
+    h->sky_valid = 0;
+    if (!rfg::rva::game_time_of_day_get_skybox_tod_colors) return;  // a retail build: not found by name
+    using Get = void(__cdecl*)(float*);
+    float c[40];
+    __try {
+        rfg::fn<Get>(rfg::rva::game_time_of_day_get_skybox_tod_colors)(c);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    float sum = 0.0f;
+    for (float v : c) {
+        if (!std::isfinite(v) || v < 0.0f || v > 1e4f) return;
+        sum += v;
+    }
+    if (sum <= 0.0f) return;  // all black: the game has no time of day loaded yet (main menu)
+    memcpy(h->sky_colors, c, sizeof(c));
+    h->sky_valid = 1;
+}
+
+void fill_clouds(rfgrt_frame::SlotHeader* h) {
+    memset(h->cloud_uv, 0, sizeof(h->cloud_uv));
+    memset(h->cloud_shadow, 0, sizeof(h->cloud_shadow));
+    h->cloud_texture = 0;
+    h->pad5 = 0;
+    if (!g_cloud_shadows) return;
+    const uint8_t* tex = nullptr;
+    float s = 0.0f, percent = 0.0f, bias = 0.0f, scroll[2] = {};
+    __try {
+        if (!rfg::global<bool>(rfg::rva::CloudShadowEnabled)) return;
+        tex = rfg::global<const uint8_t*>(rfg::rva::CloudTexture);
+        s = rfg::global<float>(rfg::rva::CloudShadowScale);
+        percent = rfg::global<float>(rfg::rva::CloudShadowIntensityScale);
+        bias = rfg::global<float>(rfg::rva::CloudShadowIntensityBias);
+        const float* uv = &rfg::global<float>(rfg::rva::CloudUVScroll);
+        scroll[0] = uv[0];
+        scroll[1] = uv[1];
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (!tex || !(s > 0.0f)) return;
+    if (tex != g_cloud_tex) {  // its full size (the projection's), once a texture
+        uint32_t w = 0, hh = 0;
+        if (!textures::data_size(tex, &w, &hh)) return;
+        g_cloud_tex = tex;
+        g_cloud_w = w;
+        g_cloud_h = hh;
+    }
+    ++g_cloud_scenes;
+    h->cloud_uv[0] = 2.0f * s / float(g_cloud_w);
+    h->cloud_uv[1] = 2.0f * s / float(g_cloud_h);
+    h->cloud_uv[2] = -2.0f * s * scroll[1];
+    h->cloud_uv[3] = 2.0f * s * scroll[0];
+    h->cloud_shadow[0] = percent;
+    h->cloud_shadow[1] = bias;
+    g_cloud_last[0] = s;
+    g_cloud_last[1] = scroll[0];
+    g_cloud_last[2] = percent;
+    g_cloud_last[3] = bias;
+    const uint32_t id = textures::id_of_data(tex);
+    if (id != textures::kNone && textures::state(id) == textures::kSent) {
+        h->cloud_texture = id + 1;
+        ++g_cloud_sent;
+    }
+}
+
+// Telemetry: the shaders a skinned mesh's (a character's) material map draws with, each map's entries once.
+// OpenRFG64: a mesh's light as an emitter (render/emitters.h): the brightest of its material map's emitter entries
+// (textures.cpp: kMaterialEmitter, its colour times its strength), by map; false for a map with none. Its materials are
+// read once (the game's lookups), the snapshot's thread alone.
+std::unordered_map<const uint8_t*, std::array<float, 4>> g_mesh_emission;
+std::unordered_map<const uint8_t*, std::pair<uint32_t, float>> g_mesh_emission_info;  // its texture, Self_Illumination (log)
+
+bool mesh_emission(const uint8_t* map, float out[3], uint32_t* texture = nullptr, float* self_lit = nullptr) {
+    if (!map) return false;
+    auto it = g_mesh_emission.find(map);
+    if (it == g_mesh_emission.end()) {
+        std::array<float, 4> v{0.0f, 0.0f, 0.0f, 0.0f};
+        const uint32_t* materials = nullptr;
+        uint32_t num = 0;
+        if (map_entries(map, &materials, &num) && materials && num <= 256) {
+            float best = 0.0f;
+            for (uint32_t i = 0; i < num; ++i) {
+                rfgrt_scene::MaterialEntry e;
+                if (!textures::material_entry(materials[i], &e) || !(e.flags & rfgrt_scene::kMaterialEmitter) ||
+                    (e.flags & rfgrt_scene::kMaterialArea))
+                    continue;
+                const float c[3] = {e.color[0] * e.self_illumination, e.color[1] * e.self_illumination,
+                                    e.color[2] * e.self_illumination};
+                const float l = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+                if (l > best && std::isfinite(l)) {
+                    best = l;
+                    v = {c[0], c[1], c[2], 1.0f};
+                    g_mesh_emission_info[map] = {e.texture, e.self_illumination};
+                }
+            }
+        }
+        if (g_mesh_emission.size() > 65536) {
+            g_mesh_emission.clear();
+            g_mesh_emission_info.clear();
+        }
+        it = g_mesh_emission.emplace(map, v).first;
+    }
+    if (it->second[3] == 0.0f) return false;
+    if (texture || self_lit) {
+        const auto info = g_mesh_emission_info.find(map);
+        if (texture) *texture = info != g_mesh_emission_info.end() ? info->second.first : 0u;
+        if (self_lit) *self_lit = info != g_mesh_emission_info.end() ? info->second.second : 0.0f;
+    }
+    out[0] = it->second[0];
+    out[1] = it->second[1];
+    out[2] = it->second[2];
+    return true;
+}
+
+void count_skinned_shaders(const uint8_t* map) {
+    const uint32_t* materials = nullptr;
+    uint32_t num = 0;
+    if (!map || !map_entries(map, &materials, &num) || !materials || !num || num > 4096) return;
+    if (g_skinned_maps.size() > 4096) g_skinned_maps.clear();
+    const void*& seen = g_skinned_maps[map];
+    if (seen == materials) return;
+    seen = materials;
+    lookup_eosglass();
+    uint32_t translucent = 0, shaders[31];
+    for (uint32_t& h : shaders) h = kShaderUnread;
+    transparent_entries(materials, num, &translucent, shaders);
+    std::lock_guard<std::mutex> lock(g_glass_shader_mutex);
+    for (uint32_t i = 0; i < 31; ++i)
+        if (shaders[i] != kShaderUnread) ++g_skinned_shaders[shaders[i]];
+}
+
+// `vehicle`: a vehicle's map (rl_deformable_mesh_instance), every entry flagged transparent however many it has.
+uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* translucent_out = nullptr, bool vehicle = false) {
     const uint32_t* materials = nullptr;
     uint32_t num = 0;
     if (clear_out) *clear_out = 0;
@@ -182,7 +433,7 @@ uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* t
     if (!g_glass_on || !map || !map_entries(map, &materials, &num) || !materials || !num || num > 4096) return 0;
     if (g_glass.size() > 65536) g_glass.clear();
     GlassEntry& e = g_glass[map];
-    if (e.materials == materials && e.num == num && g_glass_scene - e.scene < 256) {
+    if (e.materials == materials && e.num == num && e.vehicle == vehicle && g_glass_scene - e.scene < 256) {
         if (clear_out) *clear_out = e.clear;
         if (translucent_out) *translucent_out = e.translucent;
         return e.mask;
@@ -190,20 +441,34 @@ uint32_t glass_of(const uint8_t* map, uint32_t* clear_out = nullptr, uint32_t* t
     e.materials = materials;
     e.num = num;
     e.scene = g_glass_scene;
+    e.vehicle = vehicle;
     lookup_eosglass();
-    uint32_t translucent = 0, shaders[31] = {};
+    uint32_t translucent = 0, shaders[31];
+    for (uint32_t& s : shaders) s = kShaderUnread;
     e.mask = transparent_entries(materials, num, &translucent, shaders);
-    if (e.mask | translucent) {
+    // A map whose every entry (three or more) is transparent is an object made to fade in and out (the vehicles' are
+    // all so, whatever their number), not glass all over: its glass is the entries drawing the plain glass's shaders
+    // (the windows), the rest solid. OpenRFG64: and the effects' (rfg-vfx-*: glow halos, force fields, scrolling energy),
+    // which are never solid: made so, a force field blocked the sun and its light (GI.EffectGlow) lit nothing beyond it.
+    const uint32_t entries = num < 32 ? num : 32;
+    if (vehicle || (entries >= 3 && e.mask == (entries == 32 ? 0xFFFFFFFFu : (1u << entries) - 1u))) {
+        uint32_t panes = 0;
+        std::lock_guard<std::mutex> lock(g_glass_shader_mutex);
+        for (uint32_t i = 0; i < 31; ++i) {
+            if (shaders[i] == kShaderUnread) continue;
+            ++g_fader_shaders[shaders[i]];
+            if (shaders[i] == g_shader_handles[0] || shaders[i] == g_shader_handles[1]) panes |= 1u << i;
+            for (size_t k = 0; k < kShaderNameCount; ++k)
+                if (shaders[i] == g_shader_handles[k] && strncmp(kShaderNames[k], "rfg-vfx-", 8) == 0) panes |= 1u << i;
+        }
+        e.mask = panes;
+        translucent = 0;
+        ++(vehicle ? g_glass_vehicle_maps : g_glass_faders);
+        if (panes) ++g_glass_by_shader;
+    } else if (e.mask | translucent) {
         std::lock_guard<std::mutex> lock(g_glass_shader_mutex);
         for (uint32_t i = 0; i < 31; ++i)
             if (((e.mask | translucent) >> i) & 1u) ++g_glass_shaders[shaders[i]];
-    }
-    // A map whose every entry (three or more) is transparent is an object made to fade in and out (the vehicles' are
-    // all so), not glass: it stays solid.
-    const uint32_t entries = num < 32 ? num : 32;
-    if (entries >= 3 && e.mask == (entries == 32 ? 0xFFFFFFFFu : (1u << entries) - 1u)) {
-        e.mask = 0;
-        ++g_glass_faders;
     }
     e.clear = e.mask;
     e.translucent = translucent;
@@ -233,6 +498,8 @@ struct MaterialsWaiting {
     int64_t since = 0, checked = -1;
 };
 std::unordered_map<uint32_t, MaterialsWaiting> g_materials_waiting;
+uint64_t g_terrain_materials = 0;  // OpenRFG64: height meshes given their baked colour map
+uint64_t g_road_materials = 0;     // OpenRFG64: road materials lit as the terrain
 std::atomic<size_t> g_materials_waiting_n{0};  // its size, for the log (another thread)
 constexpr int64_t kMaterialsWait = 300;
 uint64_t g_materials_records = 0, g_materials_partial = 0, g_materials_unread = 0, g_material_entries = 0,
@@ -242,12 +509,21 @@ struct MeshMaterialsCtx {
     const rfgrt_scene::MaterialEntry* entries;
     uint32_t count;
     bool partial;  // the pending textures named as none
+    uint32_t bytes;  // the record's, a multiple of 8 (mesh_materials_bytes)
 };
+// OpenRFG (VOM): the record's size, rounded up to the ring's 8 bytes (scene_ring.h RecordHeader): a MaterialEntry is 36
+// bytes since its gloss, and the ring refused a map of an odd number of entries every time, so its mesh waited for good
+// and the rays saw it without materials (the terrain's albedo and its bounce floor: a building's pieces went ever redder).
+uint32_t mesh_materials_bytes(size_t count) {
+    return uint32_t((sizeof(rfgrt_scene::MeshMaterials) + count * sizeof(rfgrt_scene::MaterialEntry) + 7) & ~size_t(7));
+}
 void fill_mesh_materials(uint8_t* dst, void* ctx) {
     const auto& c = *static_cast<const MeshMaterialsCtx*>(ctx);
     auto* r = reinterpret_cast<rfgrt_scene::MeshMaterials*>(dst);
+    const size_t used = sizeof(*r) + c.count * sizeof(rfgrt_scene::MaterialEntry);
+    if (c.bytes > used) memset(dst + used, 0, c.bytes - used);
     r->h.type = rfgrt_scene::kMeshMaterials;
-    r->h.bytes = uint32_t(sizeof(*r) + c.count * sizeof(rfgrt_scene::MaterialEntry));
+    r->h.bytes = c.bytes;
     r->mesh_id = c.mesh;
     r->clear = c.clear;
     r->translucent = c.translucent;
@@ -259,14 +535,19 @@ void fill_mesh_materials(uint8_t* dst, void* ctx) {
     }
 }
 bool write_mesh_materials(uint32_t mesh, const MaterialsWaiting& w, bool partial) {
-    MeshMaterialsCtx c{mesh, w.clear, w.translucent, w.entries.data(), uint32_t(w.entries.size()), partial};
-    const uint64_t bytes = sizeof(rfgrt_scene::MeshMaterials) + w.entries.size() * sizeof(rfgrt_scene::MaterialEntry);
+    const uint32_t bytes = mesh_materials_bytes(w.entries.size());
+    MeshMaterialsCtx c{mesh, w.clear, w.translucent, w.entries.data(), uint32_t(w.entries.size()), partial, bytes};
     if (!rtlink::core_link().ring_write(bytes, &fill_mesh_materials, &c, 0)) return false;
     ++g_materials_records;
     if (partial) ++g_materials_partial;
     return true;
 }
-void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent) {
+// `terrain`: a height mesh's map. Its entries (the LOD materials) all get the subzone's baked colour map, which only
+// the far LODs' materials name; a map without one sends nothing (the core keeps GI.TerrainAlbedo there).
+// `plain`: no map (a stitch piece's generated skirt): every entry the terrain without a texture (GI.TerrainAlbedo and the
+// radiance cache's light), not the grey a mesh without materials gets, brighter than the ground beside it.
+void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint32_t translucent, bool skinned = false,
+                         bool terrain = false, bool plain = false) {
     if (mesh < g_mesh_materials.size() && g_mesh_materials[mesh] == kMatDone) return;
     if (mesh >= (1u << 24)) return;
     if (mesh >= g_mesh_materials.size()) g_mesh_materials.resize(size_t(mesh) + 1024, kMatNew);
@@ -278,11 +559,51 @@ void send_mesh_materials(uint32_t mesh, const uint8_t* map, uint32_t clear, uint
         w.since = g_glass_scene;
         const uint32_t* materials = nullptr;
         uint32_t num = 0;
-        if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
+        if (plain) {
+            w.entries.resize(rfgrt_scene::kMaxMaterialEntries);
+            for (auto& e : w.entries) {
+                e = rfgrt_scene::MaterialEntry{};
+                e.texture = textures::kNone;
+                e.tiling[0] = e.tiling[1] = 1.0f;
+                e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                e.flags = rfgrt_scene::kMaterialTerrain;
+            }
+        } else if (map && map_entries(map, &materials, &num) && materials && num && num <= 4096) {
             const uint32_t n = num < rfgrt_scene::kMaxMaterialEntries ? num : rfgrt_scene::kMaxMaterialEntries;
             w.entries.resize(n);
-            for (uint32_t i = 0; i < n; ++i) {
+            uint32_t comb = textures::kNone;
+            for (uint32_t i = 0; i < n && terrain && comb == textures::kNone; ++i) comb = textures::terrain_colour(materials[i]);
+            if (terrain) {
+                if (comb == textures::kNone) {
+                    st = kMatDone;  // no baked colour: left unknown
+                    return;
+                }
+                for (auto& e : w.entries) {
+                    e = rfgrt_scene::MaterialEntry{};
+                    e.texture = comb;
+                    e.tiling[0] = e.tiling[1] = 1.0f;
+                    e.color[0] = e.color[1] = e.color[2] = 1.0f;
+                    e.flags = rfgrt_scene::kMaterialTerrain;  // its detail over GI.TerrainAlbedo (scene_ring.h)
+                }
+                ++g_terrain_materials;
+            }
+            for (uint32_t i = 0; i < n && !terrain; ++i) {
                 if (!textures::material_entry(materials[i], &w.entries[i])) ++g_materials_unread;
+                // OpenRFG64: a road is a strip of the terrain along it (the game blends the terrain's layers and the
+                // road's by the subzone's alpha map, fading its edges): lit as the terrain is (kMaterialTerrain: the
+                // ground's brightness, its texture only the detail), not as a material under the full sun, a pale band
+                // wider than the road with the terrain's cells stepping through it
+                if (!skinned && (lookup_eosglass(), is_road_shader(material_shader(materials[i])))) {
+                    w.entries[i].flags |= rfgrt_scene::kMaterialTerrain;
+                    w.entries[i].color[0] = w.entries[i].color[1] = w.entries[i].color[2] = 1.0f;
+                    ++g_road_materials;
+                }
+                // OpenRFG64: a character's materials never give off light: its self-illuminated cloth (GI.SelfLit) lit
+                // up bright as a lamp (the yellow trousers)
+                if (skinned && (w.entries[i].flags & rfgrt_scene::kMaterialEmitter)) {
+                    w.entries[i].flags &= ~rfgrt_scene::kMaterialEmitter;
+                    w.entries[i].self_illumination = 0.0f;
+                }
                 ++g_material_entries;
                 if (w.entries[i].texture != textures::kNone) ++g_material_textured;
             }
@@ -466,14 +787,43 @@ uint32_t skin_key(const uint8_t* inst) {
     return uint32_t(v) ^ uint32_t(v >> 32);
 }
 
+// OpenRFG64: a palette all identity is the bind pose (the bones are in the instance's space: check_skin's log). A rig
+// of kBindPoseBones bones or more showing it is taken as not exported yet this frame (a new or swapped instance read
+// before the animation wrote it) and left out, up to kBindPoseFrames scenes in a row (then it is its real pose: an
+// unanimated rig); a T-posed character flashed in the traced shadows for a frame. Fewer bones: props, kept.
+constexpr int32_t kBindPoseBones = 16;
+constexpr uint32_t kBindPoseFrames = 30;
+std::unordered_map<uint32_t, uint32_t> g_bind_pose_run;  // skin key -> scenes in a row it showed its bind pose
+
+bool is_bind_pose(const rfgrt_frame::Bone* b, uint32_t count) {
+    static const float kIdentity[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    for (uint32_t i = 0; i < count; ++i)
+        for (int k = 0; k < 12; ++k)
+            if (std::fabs(b[i].m[k] - kIdentity[k]) > 1e-4f) return false;
+    return true;
+}
+
 // rl_skin_instance::m_bone_matrices_p (matrix43 a bone) and m_num_bones_matrices. False when it has none readable or
-// the slot is full (the core then leaves the instance in its bind pose).
+// the slot is full (the core then leaves the instance out of the scene this frame), or `bind_pose` set (above).
 bool add_palette(uint8_t* inst, uint32_t index, rfgrt_frame::Skin* skins, rfgrt_frame::Bone* bones, uint32_t max_skins,
-                 uint32_t max_bones, uint32_t& skin_n, uint32_t& bone_n) {
+                 uint32_t max_bones, uint32_t& skin_n, uint32_t& bone_n, bool& bind_pose) {
+    bind_pose = false;
     const uint8_t* palette = rfg::field<const uint8_t*>(inst, rfg::off::SkinInstance_boneMatrices);
     const int32_t count = rfg::field<int32_t>(inst, rfg::off::SkinInstance_numBones);
     if (!palette || count <= 0 || count > 1024 || skin_n >= max_skins || bone_n + uint32_t(count) > max_bones) return false;
     if (!copy_palette(bones + bone_n, palette, uint32_t(count))) return false;
+    if (count >= kBindPoseBones) {
+        const uint32_t key = skin_key(inst);
+        if (is_bind_pose(bones + bone_n, uint32_t(count))) {
+            if (g_bind_pose_run.size() > 4096) g_bind_pose_run.clear();
+            if (++g_bind_pose_run[key] <= kBindPoseFrames) {
+                bind_pose = true;
+                return false;
+            }
+        } else if (!g_bind_pose_run.empty()) {
+            g_bind_pose_run.erase(key);
+        }
+    }
     rfgrt_frame::Skin& sk = skins[skin_n++];
     sk.instance = index;
     sk.key = skin_key(inst);
@@ -589,7 +939,7 @@ struct Stats {
     uint64_t snapshots = 0, instances = 0, dropped = 0, no_mesh = 0, other_renderable = 0, other_class = 0, stale = 0;
     uint64_t culled = 0, cut_frames = 0;  // left out for being far (over the cap), frame scenes that cut
     double cut_m = 0.0;                   // the distance they were cut at, summed over those
-    uint64_t hidden = 0, faded = 0, skins = 0, skins_dropped = 0, bones = 0;
+    uint64_t hidden = 0, faded = 0, skins = 0, skins_dropped = 0, skins_bind_pose = 0, bones = 0;
     uint64_t kinds[8] = {};
     uint64_t buildings_reused = 0, buildings_remade = 0;
     uint64_t skirts = 0, vehicles = 0;  // terrain skirts left out; deformable (vehicle) instances traced
@@ -609,7 +959,8 @@ void log_stats(Stats st) {
     LOG("instances: %zu registered; %llu frame scenes, %.0f instances each (%u in the last): meshes %.0f, skinned %.0f, "
         "Geo-Mod pieces %.0f, terrain %.0f; %.1f us per scene; per scene left out: hidden %.0f, no mesh in the mirror %.0f, not an "
         "rl_mesh %.0f, other classes %.0f, stale %.1f; opacity 0 (kept) %.0f; dropped %llu; buildings per scene: %.0f "
-        "reused, %.1f remade; skinned instances posed by the core %.1f a scene (%.0f bones), without a palette %.1f",
+        "reused, %.1f remade; skinned instances posed by the core %.1f a scene (%.0f bones), without a palette %.1f (of them a rig in its bind pose, "
+        "taken as not posed yet, %.2f)",
         st.registered, static_cast<unsigned long long>(st.snapshots), double(st.instances) / f, st.last_count,
         double(st.kinds[rfgrt_frame::kKindMesh]) / f, double(st.kinds[rfgrt_frame::kKindSkinned]) / f,
         double(st.kinds[rfgrt_frame::kKindCompoundPiece]) / f, double(st.kinds[rfgrt_frame::kKindTerrain]) / f,
@@ -617,25 +968,48 @@ void log_stats(Stats st) {
         double(st.hidden) / f, double(st.no_mesh) / f, double(st.other_renderable) / f, double(st.other_class) / f,
         double(st.stale) / f, double(st.faded) / f, static_cast<unsigned long long>(st.dropped),
         double(st.buildings_reused) / f, double(st.buildings_remade) / f, double(st.skins) / f, double(st.bones) / f,
-        double(st.skins_dropped) / f);
+        double(st.skins_dropped) / f, double(st.skins_bind_pose) / f);
     if (st.cut_frames)
         LOG("instances: over the cap (%u): %.0f a scene left out for being farthest, beyond %.0f m on average, in %llu of %llu scenes",
             g_cap_logged, double(st.culled) / double(st.cut_frames), st.cut_m / double(st.cut_frames),
             static_cast<unsigned long long>(st.cut_frames), static_cast<unsigned long long>(st.snapshots));
-    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts left out %.1f; left out by class: %s; by the "
+    LOG("instances: per scene: vehicles (deformable meshes) %.1f, terrain skirts %.1f (the generated ones for reflections only); left out by class: %s; by the "
         "class of what they draw (not an rl_mesh): %s",
         double(st.vehicles) / f, double(st.skirts) / f, st.other_classes.describe(f).c_str(),
         st.other_renderables.describe(f).c_str());
     LOG("instances: per scene: %.1f instances draw transparent materials (glass: rays go through those), %.2f material maps "
-        "read for that; %llu maps all transparent taken for objects that fade so far (solid)", double(st.glass) / f,
-        double(st.glass_maps) / f, static_cast<unsigned long long>(g_glass_faders));
-    LOG("instances: the transparent and translucent materials' shaders (material map entries read): %s", glass_shaders_described().c_str());
+        "read for that; so far %llu vehicles' maps and %llu others all transparent (objects that fade) read, their glass "
+        "the entries drawing rfg-glass or rfg-glass-etched (the rest solid) in %llu of them", double(st.glass) / f,
+        double(st.glass_maps) / f, static_cast<unsigned long long>(g_glass_vehicle_maps),
+        static_cast<unsigned long long>(g_glass_faders), static_cast<unsigned long long>(g_glass_by_shader));
+    LOG("instances: the transparent and translucent materials' shaders (material map entries read): %s",
+        shaders_described(g_glass_shaders).c_str());
+    LOG("instances: the vehicles' and the fading objects' materials' shaders (material map entries read): %s",
+        shaders_described(g_fader_shaders).c_str());
+    LOG("instances: the skinned meshes' (the characters') materials' shaders (each map's entries once): %s",
+        shaders_described(g_skinned_shaders).c_str());
+    if (g_cloud_shadows)
+        LOG("instances: the game's cloud shadows (GI.CloudShadows) on in %llu scenes so far, the core with their texture in "
+            "%llu of them; the texture %ux%u, laid over %.0f x %.0f m, scroll %.4f, shadow saturate(saturate(alpha %+g) x %g)",
+            static_cast<unsigned long long>(g_cloud_scenes), static_cast<unsigned long long>(g_cloud_sent), g_cloud_w, g_cloud_h,
+            g_cloud_last[0] > 0.0f ? double(g_cloud_w) / (2.0 * g_cloud_last[0]) : 0.0,
+            g_cloud_last[0] > 0.0f ? double(g_cloud_h) / (2.0 * g_cloud_last[0]) : 0.0, double(g_cloud_last[1]),
+            double(g_cloud_last[3]), double(g_cloud_last[2]));
     LOG("instances: meshes' materials sent to the core: %llu records (%llu of them before all their textures were there), "
         "%zu meshes waiting for theirs; %llu material map entries read (%llu naming a diffuse map, %llu unreadable)",
         static_cast<unsigned long long>(g_materials_records), static_cast<unsigned long long>(g_materials_partial),
         g_materials_waiting_n.load(), static_cast<unsigned long long>(g_material_entries),
         static_cast<unsigned long long>(g_material_textured), static_cast<unsigned long long>(g_materials_unread));
     textures::log_stats();
+    LOG("instances: probe: material maps drawing a road shader (rl_terrain_road_layer2/3/4: %08X %08X %08X) among the "
+        "meshes walked: %llu (%llu instances so far); height meshes given their baked colour map %llu; road materials "
+        "logged %zu; road materials lit as the terrain %llu",
+        g_shader_handles[kFirstRoadShader], g_shader_handles[kFirstRoadShader + 1], g_shader_handles[kFirstRoadShader + 2],
+        static_cast<unsigned long long>(g_road_maps_n), static_cast<unsigned long long>(g_road_instances),
+        static_cast<unsigned long long>(g_terrain_materials), g_probed_materials.size(),
+        static_cast<unsigned long long>(g_road_materials));
+    screen_quads::log_stats();
+    traced_lights::log_stats();  // OpenRFG (VOM)
     LOG("instances: the lighting constants of the lit passes in %llu of %llu scenes; render()'s renderer held others in %llu "
         "of them (the fog off or of another colour in %llu)",
         static_cast<unsigned long long>(st.lit_taken), static_cast<unsigned long long>(st.snapshots),
@@ -731,6 +1105,8 @@ void on_frame(int) {
 bool install(const Config& cfg) {
     if (!cfg.host_enabled || !cfg.mirror_enabled) return true;
     g_glass_on = cfg.glass;
+    g_cloud_shadows = cfg.gi_cloud_shadows;
+    g_vehicle_glass_at = cfg.vehicle_glass_at;
     g_probe_key = cfg.probe_key;
     g_probe_at = cfg.probe_at_s;
     g_probe_at_frame = cfg.probe_at_frame;
@@ -772,7 +1148,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     const uint32_t max_skins = link.max_skins(), max_bones = link.max_bones();
     rfgrt_frame::Skin* skins = max_skins ? rfgrt_frame::slot_skins(h, cap) : nullptr;
     rfgrt_frame::Bone* bones = max_skins ? rfgrt_frame::slot_bones(h, cap, max_skins) : nullptr;
-    uint32_t skin_n = 0, bone_n = 0, skins_dropped = 0;
+    uint32_t skin_n = 0, bone_n = 0, skins_dropped = 0, skins_bind_pose = 0;
     int skin_checks = 0;
     uint32_t n = 0, dropped = 0;
     uint32_t counts[8] = {};
@@ -780,6 +1156,12 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     uint64_t reused = 0, remade = 0, skirts = 0, vehicles = 0, glassy = 0;
     ++g_glass_scene;
     g_glass_reads = 0;
+    if (g_vehicle_glass_next < g_vehicle_glass_at.size() &&
+        session::gameplay_seconds() >= g_vehicle_glass_at[g_vehicle_glass_next]) {
+        ++g_vehicle_glass_next;
+        g_vehicle_glass = !g_vehicle_glass;
+        LOG("instances: the vehicles' windows %s (Test.VehicleGlassAt)", g_vehicle_glass ? "glass again" : "solid, as before");
+    }
     ClassCounts other_classes, other_renderables;
     // A subzone's height mesh is drawn as ~25 chunk instances (m_sub_mesh_index into a chunk table it gets after its
     // geometry is made); the mirror has it whole, as its first submesh when it was made: once a frame is enough.
@@ -870,6 +1252,9 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
             }
             if (cls == g_class.height_mesh) {
                 const int32_t sub = rfg::field<int32_t>(inst, rfg::off::HeightMesh_subMeshIndex);
+                // OpenRFG64: its subzone's baked colour map for the rays' hits (mirrors: roads' and ground's colour)
+                send_mesh_materials(mesh, rfg::field<const uint8_t*>(inst, rfg::off::HeightMesh_subMeshIndex - uint32_t(sizeof(void*))),
+                                    0, 0, false, true);
                 if (sample && !sampled_terrain) {
                     sampled_terrain = true;
                     const float* tp = reinterpret_cast<const float*>(inst + rfg::off::HeightMesh_targetPosition);
@@ -918,23 +1303,43 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
                 emit(terrain, mesh, 0, rfgrt_frame::kKindTerrain, pass, 0);
                 continue;
             }
-            // Terrain skirts: strips hanging under each terrain tile's edges to hide the cracks between levels of detail;
-            // hidden under the ground as the game draws them, but rays meet them where they stand out of it (thin lines
-            // of shadow across the slopes).
+            // Terrain skirts: a stitch piece's skirts (game_render_terrain_create_stitched_piece), the ground the game
+            // fills the terrain's holes beside the roads and the stitch pieces with; where they stand out of the slopes,
+            // rays met them as thin lines of shadow. OpenRFG64: the generated ones (no root mesh: the subzone's stitch
+            // mesh, drawn with the terrain's material) go to the reflection rays alone (kKindSkirt): without them the
+            // windows looked through those holes to the sky. Their mesh has no materials: lit as the terrain. A blend
+            // skirt is its root mesh instance's geometry again (that one is drawn as a mesh): left out.
             if (cls == g_class.skirt_instance) {
                 ++skirts;
+                if (!rfg::field<const uint8_t*>(inst, rfg::off::SkirtInstance_root)) {
+                    send_mesh_materials(mesh, nullptr, 0, 0, false, false, true);
+                    emit(world, mesh, rfg::field<uint32_t>(inst, rfg::off::MeshInstance_submeshIndex), rfgrt_frame::kKindSkirt,
+                         pass, 0);
+                }
                 continue;
             }
             if (cls == g_class.mesh_instance || cls == g_class.skin_instance) {
                 const uint32_t before = n;
                 uint32_t mclear = 0, mtranslucent = 0;
                 uint8_t* const mmap = rfg::field<uint8_t*>(inst, rfg::off::MeshInstance_matMap);
+                if (cls == g_class.mesh_instance) probe_roads(mmap);  // OpenRFG64: do the roads reach the mirror
                 const uint32_t gw = glass_of(mmap, &mclear, &mtranslucent);
-                send_mesh_materials(mesh, mmap, mclear, mtranslucent);
+                if (cls == g_class.skin_instance) count_skinned_shaders(mmap);
+                send_mesh_materials(mesh, mmap, mclear, mtranslucent, cls == g_class.skin_instance);
                 emit(world, mesh, rfg::field<uint32_t>(inst, rfg::off::MeshInstance_submeshIndex),
                      cls == g_class.skin_instance ? rfgrt_frame::kKindSkinned : rfgrt_frame::kKindMesh, pass, gw);
+                float glow[3];  // OpenRFG64: a lamp's or a screen's mesh lights the rays (not characters' self-lit parts)
+                uint32_t glow_texture = 0;
+                float glow_si = 0.0f;
+                if (cls == g_class.mesh_instance && n > before && emitters::enabled() &&
+                    mesh_emission(mmap, glow, &glow_texture, &glow_si))
+                    emitters::add_mesh(world.t, glow, glow_texture, glow_si);
                 if (cls == g_class.skin_instance && skins && n > before) {
-                    if (!add_palette(inst, n - 1, skins, bones, max_skins, max_bones, skin_n, bone_n)) ++skins_dropped;
+                    bool bind_pose = false;
+                    if (!add_palette(inst, n - 1, skins, bones, max_skins, max_bones, skin_n, bone_n, bind_pose)) {
+                        ++skins_dropped;
+                        if (bind_pose) ++skins_bind_pose;
+                    }
                     if (sample && skin_checks < 3 && check_skin(inst, mesh, world, offset)) ++skin_checks;
                 }
             } else if (cls == g_class.compound || cls == g_class.destroyable || (g_class.deformable && cls == g_class.deformable)) {
@@ -942,10 +1347,12 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
                 const uint8_t* subs = rfg::field<uint8_t*>(inst, rfg::off::Compound_subInstances);
                 const int count = rfg::field<int32_t>(inst, rfg::off::Compound_numSubInstances);
                 const size_t subs_bytes = subs && count > 0 ? size_t(count) * rfg::off::SubInstance_size : 0;
-                // the vehicles' materials are all flagged transparent (they fade in and out): never glass
+                // the vehicles' materials are all flagged transparent (they fade in and out): their glass is the
+                // windows' shaders' (glass_of)
                 uint32_t mclear = 0, mtranslucent = 0;
                 uint8_t* const cmap = rfg::field<uint8_t*>(inst, rfg::off::Compound_matMap);
-                const uint32_t glass = cls == g_class.deformable ? 0u : glass_of(cmap, &mclear, &mtranslucent);
+                uint32_t glass = glass_of(cmap, &mclear, &mtranslucent, cls == g_class.deformable);
+                if (cls == g_class.deformable && !g_vehicle_glass) glass = 0;  // (Test.VehicleGlassAt)
                 send_mesh_materials(mesh, cmap, mclear, mtranslucent);
                 const uint32_t key_ids[3] = {mesh, pass, glass};
                 BuildingCache& bc = g_buildings[inst];
@@ -1081,11 +1488,16 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
         for (int k = 0; k < 3; ++k) h->light_color[k] = h->sun.color[k] * scale;
         h->light_color[3] = scale;
     }
+    fill_clouds(h);
+    fill_sky(h);
     h->skin_count = skin_n;
     h->bone_count = bone_n;
     h->skins_dropped = skins_dropped;
     h->pad2 = 0;
     lights::write(h);  // the dynamic lights collected for this frame (render/lights.h)
+    screen_quads::write(h);  // the particles that gave light in the frame before (mirror/screen_quads.h)
+    traced_lights::write(h);  // OpenRFG (VOM): the game's lights path traced (mirror/traced_lights.h)
+    emitters::write(h, offset, cam.t);  // OpenRFG64: the glowing things that light the rays (render/emitters.h)
     rfgrt_ipc::store64(&h->frame, frame);
     link.frame_published(frame);
     std::lock_guard<std::mutex> lock(g_stats_mutex);
@@ -1117,6 +1529,7 @@ void snapshot(uint8_t* renderer, uint8_t* scene, uint8_t* camera, int64_t frame)
     g_stats.skins += skin_n;
     g_stats.bones += bone_n;
     g_stats.skins_dropped += skins_dropped;
+    g_stats.skins_bind_pose += skins_bind_pose;
     for (int k = 0; k < 8; ++k) g_stats.kinds[k] += counts[k];
     g_stats.ticks += session::qpc() - t0;
     g_stats.last_count = n;

@@ -65,6 +65,7 @@ inline uint32_t rl_scene__remove_renderable_instance = 0x00137640;  // Steam 0x0
 inline uint32_t matrix__set_angles = 0x001756E0;  // Steam 0x001757E0; matrix::set, 479 bytes: void __thiscall matrix::(float, float, float)
 inline uint32_t resolve_material_handle = 0x000E8ED0;  // Steam 0x000E8F50; resolve_material_handle, 70 bytes: rl_material_base* __cdecl(uint, bool)
 inline uint32_t Material_getTextureDataByName = 0x00111170;  // Steam 0x00111220; rl_material::get_texture_data, 65 bytes: bool __thiscall rl_material::(int*, rchar*)
+inline uint32_t bm_get_entry = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): bitmap_entry* __cdecl(int, bool)
 inline uint32_t get_dev_texture = 0x000F1DB0;  // Steam 0x000F1E50; get_dev_texture, 115 bytes: rl_dev_texture __cdecl(int)
 inline uint32_t Material_getConstantDataByName = 0x000E8CF0;  // Steam 0x000E8D70; rl_material::get_constant_data, 91 bytes: bool __thiscall rl_material::(float*, rchar*, int)
 inline uint32_t Material_getConstantLocByName = 0x000E8E20;  // Steam 0x000E8EA0; rl_material::get_constant_loc, 49 bytes: int __thiscall rl_material::(rchar*)
@@ -82,12 +83,15 @@ inline uint32_t ui_menu_add_bool_item = 0x004B91D0;  // Steam 0x004B91D0; ui_men
 inline uint32_t ui_menu_enable_menu_item = 0x004B8E70;  // Steam 0x004B8E70; ui_menu_enable_menu_item, 87 bytes: void __cdecl(int, int, bool)
 inline uint32_t ui_menu_get_total_item_count = 0x004B9540;  // Steam 0x004B9540; ui_menu_get_total_item_count, 58 bytes: int __cdecl(int)
 inline uint32_t gameseq_push_state = 0x003D87E0;  // Steam 0x003D87C0; gameseq_push_state, 166 bytes: void __cdecl(enum game_state, bool, bool)
+inline uint32_t gameseq_set_state = 0x003D8730;  // Steam 0x003D8710; gameseq_set_state, 165 bytes: void __cdecl(enum game_state, bool)
 inline uint32_t LocalizationHash_get = 0x004BD690;  // Steam 0x004BD690; data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::get, 106 bytes: bool __thiscall data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::(uint, wchar**)
 inline uint32_t LocalizationHash_insert = 0x004CDDF0;  // Steam 0x004CDE10; data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::insert_key_data, 57 bytes: bool __thiscall data_hash_table<unsigned int,wchar_t *,&hash_uint,8192,unsigned int>::(uint, wchar**)
 
 inline uint32_t Keen_input_system = 0x018E76C0;  // Steam 0x018E86C0; keen::InputSystem*
 inline uint32_t Main_menu_auto_catch_done = 0x02802571;  // Steam 0x02803571; bool
 inline uint32_t Num_saved_games = 0x0280711C;  // Steam 0x0280811C; int
+inline uint32_t Game_paused_count = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): volatile int
+inline uint32_t game_time_of_day_get_skybox_tod_colors = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): void __cdecl(rl_color_float*)
 inline uint32_t Update_list_uisave = 0x0280710B;  // Steam 0x02808128; bool
 inline uint32_t Directory_cache_loaded = 0x021328DF;  // Steam 0x021338DF; bool
 inline uint32_t Main_menu_loading_options = 0x02802578;  // Steam 0x02803578; bool
@@ -100,6 +104,12 @@ inline uint32_t Cached_input_states = 0x018D2720;  // Steam 0x018D3720; cached_i
 inline uint32_t Next_cached_input_state = 0x01117A38;  // Steam 0x01118A38; uchar
 inline uint32_t Os_app_active = 0x01118591;  // Steam 0x01119591; bool
 inline uint32_t g_game_options_graphicsSystem = 0x02104508;  // Steam 0x02105508; keen::GraphicsSystem*
+inline uint32_t CloudTexture = 0x0177AD30;  // Steam 0x0177BD30; keen::TextureData*
+inline uint32_t CloudUVScroll = 0x0177AC10;  // Steam 0x0177BC10; keen::float4
+inline uint32_t CloudShadowEnabled = 0x010F947E;  // Steam 0x010FA47E; bool
+inline uint32_t CloudShadowScale = 0x010F9480;  // Steam 0x010FA480; float
+inline uint32_t CloudShadowIntensityScale = 0x010F9484;  // Steam 0x010FA484; float
+inline uint32_t CloudShadowIntensityBias = 0x010F9488;  // Steam 0x010FA488; float
 inline uint32_t Current_scene_renderer = 0x0177AD10;  // Steam 0x0177BD10; rl_scene_renderer*
 inline uint32_t ClassInfo_mesh = 0x01113DB4;  // Steam 0x01114DB4; rl_class_factory_info
 inline uint32_t ClassInfo_meshInstance = 0x01113DFC;  // Steam 0x01114DFC; rl_class_factory_info
@@ -230,6 +240,7 @@ inline uint32_t Instance_renderable = 0xEC;  // rl_renderable_instance::m_render
 inline uint32_t MeshInstance_submeshIndex = 0x114;  // rl_mesh_instance::m_submesh_index: uint
 inline uint32_t HeightMesh_subMeshIndex = 0x114;  // rl_height_mesh_instance::m_sub_mesh_index: int
 inline uint32_t HeightMesh_targetPosition = 0x118;  // rl_height_mesh_instance::m_target_position: vector
+inline uint32_t SkirtInstance_root = 0x128;  // rl_skirt_mesh_instance::m_pRootMeshInstance: rl_mesh_instance*
 inline uint32_t Instance_parameters = 0xD0;  // rl_renderable_instance::m_instance_parameters: vector4
 inline uint32_t Compound_subInstances = 0x11C;  // rl_compound_mesh_instance::m_sub_instances: rl_sub_instance*
 inline uint32_t Compound_numSubInstances = 0x120;  // rl_compound_mesh_instance::m_num_sub_instances: int
@@ -245,6 +256,11 @@ inline uint32_t MaterialMapData_num = 0x4;  // rl_material_map_data_runtime::num
 inline uint32_t Material_data = 0x18;  // rl_material::m_data: rl_material_data*
 inline uint32_t MaterialData_flags = 0x8;  // rl_material_data::mat_flags: uint
 inline uint32_t MaterialData_shader = 0x0;  // rl_material_data::shader_handle: uint
+inline uint32_t BitmapEntry_filename = 0x0;  // bitmap_entry::filename_ptr: char* (OpenRFG64 by hand)
+inline uint32_t BitmapEntry_peg = 0x4;  // bitmap_entry::current_peg_entry: peg_entry*
+inline uint32_t BitmapEntry_frame = 0x8;  // bitmap_entry::frame_number: ushort
+inline uint32_t PegEntry_frames = 0x10;  // peg_entry::num_frames: ushort
+inline uint32_t PegEntry_fps = 0x1A;  // peg_entry::fps: uchar
 inline uint32_t Scene_renderOffset = 0x18C;  // rl_scene::m_render_offset: vector
 inline uint32_t Scene_largestLight = 0x130;  // rl_scene::m_largest_light_p: rl_light*
 inline uint32_t Scene_largestLightDefault = 0x12C;  // rl_scene::m_largest_light_default_p: rl_light*
@@ -264,6 +280,9 @@ inline uint32_t LightList_data = 0x4;  // pool_list<rl_light *>::elt: rl_light**
 inline uint32_t LightList_count = 0xC;  // pool_list<rl_light *>::num: int
 inline uint32_t Light_attenuationEnd = 0xE0;  // rl_light::m_attenuation_end: float
 inline uint32_t Light_worldMatrix = 0x8;  // rl_light::m_world_matrix: matrix43
+inline uint32_t Light_attenuationStart = 0xDC;  // rl_light::m_attenuation_start: float
+inline uint32_t Light_hotspotSize = 0xE8;  // rl_light::m_hotspot_size: float
+inline uint32_t Light_hotspotFalloffSize = 0xE4;  // rl_light::m_hotspot_falloff_size: float
 }  // namespace off
 
 // Every value above in each build, in the order of kBuilds.
@@ -315,6 +334,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::matrix__set_angles, {0x001756E0, 0x001757E0}},
     {&rva::resolve_material_handle, {0x000E8ED0, 0x000E8F50}},
     {&rva::Material_getTextureDataByName, {0x00111170, 0x00111220}},
+    {&rva::bm_get_entry, {0x0, 0x0}},
     {&rva::get_dev_texture, {0x000F1DB0, 0x000F1E50}},
     {&rva::Material_getConstantDataByName, {0x000E8CF0, 0x000E8D70}},
     {&rva::Material_getConstantLocByName, {0x000E8E20, 0x000E8EA0}},
@@ -332,11 +352,14 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::ui_menu_enable_menu_item, {0x004B8E70, 0x004B8E70}},
     {&rva::ui_menu_get_total_item_count, {0x004B9540, 0x004B9540}},
     {&rva::gameseq_push_state, {0x003D87E0, 0x003D87C0}},
+    {&rva::gameseq_set_state, {0x003D8730, 0x003D8710}},
     {&rva::LocalizationHash_get, {0x004BD690, 0x004BD690}},
     {&rva::LocalizationHash_insert, {0x004CDDF0, 0x004CDE10}},
     {&rva::Keen_input_system, {0x018E76C0, 0x018E86C0}},
     {&rva::Main_menu_auto_catch_done, {0x02802571, 0x02803571}},
     {&rva::Num_saved_games, {0x0280711C, 0x0280811C}},
+    {&rva::Game_paused_count, {0x0, 0x0}},
+    {&rva::game_time_of_day_get_skybox_tod_colors, {0x0, 0x0}},
     {&rva::Update_list_uisave, {0x0280710B, 0x02808128}},
     {&rva::Directory_cache_loaded, {0x021328DF, 0x021338DF}},
     {&rva::Main_menu_loading_options, {0x02802578, 0x02803578}},
@@ -349,6 +372,12 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Next_cached_input_state, {0x01117A38, 0x01118A38}},
     {&rva::Os_app_active, {0x01118591, 0x01119591}},
     {&rva::g_game_options_graphicsSystem, {0x02104508, 0x02105508}},
+    {&rva::CloudTexture, {0x0177AD30, 0x0177BD30}},
+    {&rva::CloudUVScroll, {0x0177AC10, 0x0177BC10}},
+    {&rva::CloudShadowEnabled, {0x010F947E, 0x010FA47E}},
+    {&rva::CloudShadowScale, {0x010F9480, 0x010FA480}},
+    {&rva::CloudShadowIntensityScale, {0x010F9484, 0x010FA484}},
+    {&rva::CloudShadowIntensityBias, {0x010F9488, 0x010FA488}},
     {&rva::Current_scene_renderer, {0x0177AD10, 0x0177BD10}},
     {&rva::ClassInfo_mesh, {0x01113DB4, 0x01114DB4}},
     {&rva::ClassInfo_meshInstance, {0x01113DFC, 0x01114DFC}},
@@ -475,6 +504,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::MeshInstance_submeshIndex, {0x114, 0x114}},
     {&off::HeightMesh_subMeshIndex, {0x114, 0x114}},
     {&off::HeightMesh_targetPosition, {0x118, 0x118}},
+    {&off::SkirtInstance_root, {0x128, 0x128}},
     {&off::Instance_parameters, {0xD0, 0xD0}},
     {&off::Compound_subInstances, {0x11C, 0x11C}},
     {&off::Compound_numSubInstances, {0x120, 0x120}},
@@ -490,6 +520,11 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::Material_data, {0x18, 0x18}},
     {&off::MaterialData_flags, {0x8, 0x8}},
     {&off::MaterialData_shader, {0x0, 0x0}},
+    {&off::BitmapEntry_filename, {0x0, 0x0}},
+    {&off::BitmapEntry_peg, {0x4, 0x4}},
+    {&off::BitmapEntry_frame, {0x8, 0x8}},
+    {&off::PegEntry_frames, {0x10, 0x10}},
+    {&off::PegEntry_fps, {0x1A, 0x1A}},
     {&off::Scene_renderOffset, {0x18C, 0x18C}},
     {&off::Scene_largestLight, {0x130, 0x130}},
     {&off::Scene_largestLightDefault, {0x12C, 0x12C}},
@@ -509,12 +544,16 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::LightList_count, {0xC, 0xC}},
     {&off::Light_attenuationEnd, {0xE0, 0xE0}},
     {&off::Light_worldMatrix, {0x8, 0x8}},
+    {&off::Light_attenuationStart, {0xDC, 0xDC}},
+    {&off::Light_hotspotSize, {0xE8, 0xE8}},
+    {&off::Light_hotspotFalloffSize, {0xE4, 0xE4}},
 };
 
 // Code size of each function above (call-site range checks: return address - rva < size).
 namespace size {
 inline uint32_t rfg_do_frame = 303;
 inline uint32_t gameseq_get_state = 22;
+inline uint32_t game_time_of_day_get_skybox_tod_colors = 0;  // OpenRFG64 only (by hand)
 inline uint32_t main_menu_handle_selection = 528;
 inline uint32_t hud_ui_save_load_selection_made = 711;
 inline uint32_t keen__SaveData__SaveDataProviderWin32Steam__writeFileToSteamStorage = 232;
@@ -556,6 +595,7 @@ inline uint32_t rl_scene__remove_renderable_instance = 97;
 inline uint32_t matrix__set_angles = 479;
 inline uint32_t resolve_material_handle = 70;
 inline uint32_t Material_getTextureDataByName = 65;
+inline uint32_t bm_get_entry = 0;
 inline uint32_t get_dev_texture = 115;
 inline uint32_t Material_getConstantDataByName = 91;
 inline uint32_t Material_getConstantLocByName = 49;
@@ -573,6 +613,7 @@ inline uint32_t ui_menu_add_bool_item = 142;
 inline uint32_t ui_menu_enable_menu_item = 87;
 inline uint32_t ui_menu_get_total_item_count = 58;
 inline uint32_t gameseq_push_state = 166;
+inline uint32_t gameseq_set_state = 165;
 inline uint32_t LocalizationHash_get = 106;
 inline uint32_t LocalizationHash_insert = 57;
 }  // namespace size

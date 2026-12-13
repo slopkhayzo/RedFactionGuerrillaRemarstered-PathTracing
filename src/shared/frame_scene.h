@@ -26,6 +26,10 @@ enum InstanceKind : uint32_t {
     kKindCompoundPiece = 3,  // one sub-instance of an rl_compound_mesh_instance (Geo-Mod buildings)
     kKindOther = 4,
     kKindTerrain = 5,        // rl_height_mesh_instance
+    // OpenRFG64: rl_skirt_mesh_instance, a stitch piece's generated skirt: the ground filling the terrain's holes beside
+    // the roads and stitch pieces. Only the reflection rays meet it (the core's tlas.cpp mask 0x08): standing out of the
+    // slopes, it cast thin lines of shadow, but without it the mirrors looked through the holes to the sky.
+    kKindSkirt = 6,
 };
 
 struct Instance {
@@ -91,6 +95,54 @@ struct Light {
 };
 static_assert(sizeof(Light) == 48, "fixed layout");
 
+// OpenRFG64: a glowing thing that lights the path tracer's rays (render/emitters.h): additive particles (sparks, fire,
+// the jetpack's flame), coronas (the glow over a street light) and glowing meshes. A sphere of `radius` giving off
+// `color` (the game's light units: its irradiance at 1 m, straight on); the GI samples one a pixel (gi_trace.hlsl).
+constexpr uint32_t kMaxEmitters = 64;
+struct Emitter {
+    float position[3];  // render-offset space
+    float radius;       // the sphere it gives off its light from (at least 5 cm)
+    float color[3];
+    float range;        // it lights nothing beyond this
+};
+static_assert(sizeof(Emitter) == 32, "fixed layout");
+
+// A screen's particle that gives light (GI.ScreenLight: the screens' particles, as VOM's particle renderer draws them;
+// mirror/screen_quads.h): a quad, its corner at u, v (0..1 across its bitmap's rectangle) at center + (2u - 1) axis_u +
+// (2v - 1) axis_v. Where the game draws it, it adds min(its bitmap's colour x the bitmap's alpha x alpha x color, 1)
+// (rl_particle_standard_billboard's pixel shader, without the sun's and the ambient's share: the particle's own light);
+// the radiance it sends is that over pi, in the core's units, both ways.
+constexpr uint32_t kMaxScreenQuads = 512;
+struct ScreenQuad {
+    float center[3];   // render-offset space
+    uint32_t texture;  // its bitmap: the core's texture id + 1 (mirror/textures.h); 0 none (its colour alone)
+    float axis_u[3];
+    float alpha;       // the particle's alpha, the effect's opacity in it
+    float axis_v[3];
+    uint32_t flags;    // bit 0: drawn additive
+    float color[3];    // the particle's colour, the effect's tint in it
+    float pad;
+    float uv[4];       // the bitmap's rectangle (its animation frame's): u0, v0, u1, v1
+};
+static_assert(sizeof(ScreenQuad) == 80, "fixed layout");
+
+// OpenRFG (VOM): a light the path tracer lights the frame with (Lights.PathTraced), from VOM's rfgrt_scene_lights
+// (hooks/binding.h rfgrt_scene_light; render-offset space here), sampled with the emitters (emitters.hlsli)
+constexpr uint32_t kMaxTracedLights = 32;
+struct TracedLight {
+    float position[3];
+    float range;
+    float color[3];
+    float range_start;
+    float direction[3];
+    float cos_hotspot;   // a point light: -2
+    float cos_falloff;   // a point light: -2
+    float source_radius;
+    float fixture;
+    uint32_t type;
+};
+static_assert(sizeof(TracedLight) == 64, "fixed layout");
+
 struct SlotHeader {
     volatile int64_t frame;  // the frame this slot holds; 0 while the plugin writes it
     uint32_t instance_count;
@@ -114,11 +166,48 @@ struct SlotHeader {
     // g_commonFragmentConstants.fogColor.
     float fog_distance[4];
     float fog_color[4];
+    // The game's cloud shadows (rl_scene_shadows.cpp buildShadowParamsProjectionTexture, the CLB projector's shader): the
+    // overhead clouds' texture laid straight down and scrolled. At a point p (render-offset space) its alpha at uv =
+    // (p.x cloud_uv[0] + cloud_uv[2], p.z cloud_uv[1] + cloud_uv[3]) (wrapping) shadows saturate(saturate(alpha +
+    // cloud_shadow[1]) cloud_shadow[0]) of the sun. cloud_texture: the core's id of that texture + 1 (mirror/textures.h),
+    // 0 for none (no clouds, GI.CloudShadows 0, or not with the core yet).
+    float cloud_uv[4];
+    float cloud_shadow[2];
+    uint32_t cloud_texture;
+    uint32_t pad5;
     // The dynamic lights with a shadow mask this frame.
     uint32_t light_count;
     uint32_t lights_dropped;  // more lights than masks: the farthest go without
     uint32_t pad4[2];
     Light lights[kMaxLights];
+    // OpenRFG64: the emitters (render/emitters.h), the brightest kMaxEmitters near the camera
+    uint32_t emitter_count;
+    uint32_t emitters_dropped;
+    float emitter_grey;  // OpenRFG64: how far the emitters' light (after a mesh's texture tint) goes to grey at the
+                         // same luminance, 0 their own colour (GI.EmitterSaturation 1), 1 grey
+    uint32_t pad6;
+    Emitter emitters[kMaxEmitters];
+    // OpenRFG64: each emitter's texture for its light's colour, the core's texture id + 1 (0: none): a glowing mesh's
+    // diffuse map (a screen's picture), whose average colour tints its light (gi_trace.hlsl emitter_light). Bit 31: its
+    // hue alone, at the light's own luminance (a corona: its colour white, its texture what makes it blue)
+    uint32_t emitter_texture[kMaxEmitters];
+    // The particles that give light, drawn in the frame before (mirror/screen_quads.h).
+    uint32_t screen_quad_count;
+    uint32_t screen_quads_dropped;  // more than kMaxScreenQuads: the last left out
+    uint32_t pad7[2];
+    ScreenQuad screen_quads[kMaxScreenQuads];
+    // OpenRFG64: the sky dome's ten colours as the game draws it this frame (game_time_of_day_get_skybox_tod_colors:
+    // west rows 0-4 from the horizon up, east rows 5-9; rtcore's sky_resolve.hlsl lays them over the sky as rfg-skybox
+    // does), sky_valid 1 when read (0: the core learns the sky from the screen alone).
+    float sky_colors[10][4];
+    uint32_t sky_valid;
+    uint32_t pad8[3];
+    // OpenRFG (VOM): the game's point and spot lights the path tracer lights the frame with (Lights.PathTraced), as VOM
+    // handed them over in the frame before (mirror/traced_lights.h)
+    uint32_t traced_light_count;
+    uint32_t traced_lights_dropped;
+    uint32_t pad9[2];
+    TracedLight traced_lights[kMaxTracedLights];
 };
 
 // A slot: the header, then max_instances Instance records, max_skins Skin records and max_bones Bone matrices.

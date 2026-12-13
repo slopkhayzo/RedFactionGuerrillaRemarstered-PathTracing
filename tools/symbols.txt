@@ -25,6 +25,12 @@ fn game_clock_freeze_ingame_time
 var Keen_input_system
 var Main_menu_auto_catch_done
 var Num_saved_games
+# OpenRFG64: the game's pause count (game_is_paused: > 0), so the core skips its passes while paused. Added by hand: 0 in the
+# two retail builds, found by name in OpenRFG64's PDB.
+var Game_paused_count
+# OpenRFG64: the sky dome's ten colours (object_skybox.cpp: rfg-skybox's Hemisphere_colors), so the core knows the sky
+# from the first frame. Added by hand: 0 in the two retail builds (the core then learns the sky as before).
+fn game_time_of_day_get_skybox_tod_colors
 var Update_list_uisave
 var Directory_cache_loaded
 var Main_menu_loading_options
@@ -83,6 +89,14 @@ field rl_hdr_state::m_lum_offset as HdrState_lumOffset
 field rl_hdr_state::m_eye_adaption_base as HdrState_eyeAdaptionBase
 field rl_hdr_state::m_eye_adaption_amount as HdrState_eyeAdaptionAmount
 field rl_hdr_state::m_bloom_amount as HdrState_bloomAmount
+# the cloud shadows (rl_scene_shadows.cpp: the overhead clouds' texture laid straight down, scrolled), for the sunlight
+# the GI's hits, the fog and the glass get (GI.CloudShadows)
+var rl_shadow_system::m_pCloudTexture as CloudTexture
+var rl_shadow_system::m_cloudUVScroll as CloudUVScroll
+var g_cloudShadowEnabled as CloudShadowEnabled
+var g_cloudShadowScale as CloudShadowScale
+var g_cloudShadowIntensityScale as CloudShadowIntensityScale
+var g_cloudShadowIntensityBias as CloudShadowIntensityBias
 # the particles the game draws over everything (always on top: the camera's wind dust), drawn with the sky while path
 # tracing (Particles.AlwaysOnTopWithSky, render/sky_particles.h)
 fn rl_particle_renderer::render @00129EC0
@@ -216,6 +230,7 @@ field rl_renderable_instance::m_renderable_p as Instance_renderable
 field rl_mesh_instance::m_submesh_index as MeshInstance_submeshIndex
 field rl_height_mesh_instance::m_sub_mesh_index as HeightMesh_subMeshIndex
 field rl_height_mesh_instance::m_target_position as HeightMesh_targetPosition
+field rl_skirt_mesh_instance::m_pRootMeshInstance as SkirtInstance_root
 field rl_renderable_instance::m_instance_parameters as Instance_parameters
 field rl_compound_mesh_instance::m_sub_instances as Compound_subInstances
 field rl_compound_mesh_instance::m_num_sub_instances as Compound_numSubInstances
@@ -244,6 +259,15 @@ field rl_material_data::shader_handle as MaterialData_shader
 # first, -1 for those)
 fn rl_material::get_texture_data @00111170 as Material_getTextureDataByName
 fn get_dev_texture
+# OpenRFG64: a texture's bitmap entry (bitmap_entry* bm_get_entry(int handle, bool auto_animate)): its file name (the
+# screens' light, by name) and its animation (the frame shown, the frames and their rate). Added by hand while the GOG
+# PDB is not at hand: 0 in the two retail builds (missing there), found by name in OpenRFG64's PDB.
+fn bm_get_entry as bm_get_entry
+field bitmap_entry::filename_ptr as BitmapEntry_filename
+field bitmap_entry::current_peg_entry as BitmapEntry_peg
+field bitmap_entry::frame_number as BitmapEntry_frame
+field peg_entry::num_frames as PegEntry_frames
+field peg_entry::fps as PegEntry_fps
 fn rl_material::get_constant_data @000E8CF0 as Material_getConstantDataByName
 fn rl_material::get_constant_loc @000E8E20 as Material_getConstantLocByName
 fn rl_singleton<rl_shader_library>::get_instance as ShaderLibrary_instance
@@ -280,6 +304,11 @@ field pool_list<rl_light *>::elt as LightList_data
 field pool_list<rl_light *>::num as LightList_count
 field rl_light::m_attenuation_end as Light_attenuationEnd
 field rl_light::m_world_matrix as Light_worldMatrix
+# Lights.PathTraced in a game that does not hand its lights over itself (render/lights.cpp does it there): the light
+# pass's attenuation start and a spot's hot spot (rl_light::fillLightingFragmentShaderData, createHotSpotInfo)
+field rl_light::m_attenuation_start as Light_attenuationStart
+field rl_light::m_hotspot_size as Light_hotspotSize
+field rl_light::m_hotspot_falloff_size as Light_hotspotFalloffSize
 
 # the display menu's rows for the plugin's settings (menu/display_rows.h): set_detail_page makes a page's menu (the
 # general page's rows through display_info_update_menu), display_menu_enter opens the display menu, display_hint_callback
@@ -295,6 +324,8 @@ fn ui_menu_enable_menu_item
 fn ui_menu_get_total_item_count
 # Test.DisplayRows: the display menu opened from the main menu (its state pushed, as the options menu does)
 fn gameseq_push_state
+# Test.QuitAfterGameplaySeconds: the game's own quit (gameseq_set_state(GS_SHUTDOWN, true), as the main menu's exit box)
+fn gameseq_set_state
 var Menu_handle_doptions
 var Doc_handle_main
 var Localization_hash

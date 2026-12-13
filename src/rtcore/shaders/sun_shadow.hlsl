@@ -7,10 +7,15 @@
 // (2026-11-13: 87.5% agreement with the game's cascades that way, 35% the other).
 
 #define RT_INSTANCE_TABLE instances  // (rt_query.hlsli: which glass geometries are translucent)
+// OpenRFG64: shadows through alpha-tested materials' holes (fences, grates), where the core bound the materials
+// (flags & 128; materials.hlsli rtq_solid_at)
+#define RTQ_SOLID(q) ((flags & 128u) == 0u || rtq_solid_at(q.CandidateInstanceID(), q.CandidateGeometryIndex(), \
+                                                            q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics()))
 #include "rt_query.hlsli"
 RaytracingAccelerationStructure scene : register(t0);
 Texture2D<float> depth : register(t1);
 StructuredBuffer<uint4> instances : register(t3);  // the TLAS's instance table (trace_common.hlsli): x bits 8-31
+#include "materials.hlsli"  // OpenRFG64: t0-t63 space1, t7, space2, s1 (rtcore.cpp compareRs)
 RWTexture2D<unorm float2> visibility : register(u0);
 
 cbuffer Frame : register(b0) {
@@ -19,11 +24,12 @@ cbuffer Frame : register(b0) {
     float4 cam_forward;
     float4 cam_origin;
     float4 proj;       // P00, P11, P22, P32 of the game's projection
-    float4 range;      // x: the main scene's depth range end; y: the AO rays' length (m); z: AO rays a pixel (0: none)
+    float4 range;      // x: the main scene's depth range end; y: the AO rays' length (m); z: AO rays a pixel (0: none);
+                       // OpenRFG (VOM) w: the shadow terminator's skip (m; Shadows.TerminatorSkip, 0: none)
     float4 sun;        // xyz: toward the sun (rl_light::m_light_direction); w: 1 when there is a sun
     uint2 size;
     float tolerance;
-    uint flags;        // 2: reversed depth
+    uint flags;        // 2: reversed depth; 32 frosted glass; 128 the materials bound (alpha-tested shadows)
     uint4 shadow;      // x: rays per pixel, y: tan of the sun's angular radius (as float bits), z: filter radius, w: frame
 };
 
@@ -46,11 +52,12 @@ bool position_at(int2 p, out float3 pos) {
 
 // How much of the sun gets through along dir: 0 behind anything opaque, the translucent glass's share for each pane
 // crossed (RT_THROUGH: smooth, not the random share of the rays that pass).
-float sun_through(float3 origin, float3 dir) {
+// OpenRFG64: tmin, the hits nearer than that left out (kTerminatorSkip: the surface's own facets near the terminator).
+float sun_through(float3 origin, float3 dir, float tmin) {
     RayDesc ray;
     ray.Origin = origin;
     ray.Direction = dir;
-    ray.TMin = 0.0;
+    ray.TMin = tmin;
     ray.TMax = 5000.0;
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
     q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
@@ -96,6 +103,12 @@ bool on_pane(float3 p, float dist) {
 // for that): this share of it.
 static const float kPaneSky = 0.3;
 
+// OpenRFG64: the shadow terminator (main): metres of the sun rays' start left out, from triangles whose normal's cosine
+// to the sun is under kTerminatorFrom (none) down to kTerminatorTo (all of it)
+#define kTerminatorSkip (range.w)  // OpenRFG (VOM): Shadows.TerminatorSkip (0.5 m as it came)
+static const float kTerminatorFrom = 0.15;
+static const float kTerminatorTo = -0.05;
+
 uint hash(uint x) {  // lowbias32
     x ^= x >> 16;
     x *= 0x7feb352dU;
@@ -134,13 +147,29 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float3 b = cross(to_sun, t);
         const uint rays = max(shadow.x, 1u);
         const float spread = asfloat(shadow.y);
+        // OpenRFG64: the shadow terminator. n is the triangle's own normal (from the depths), the game shades with the
+        // mesh's smooth one: on a low-poly surface (characters, vehicles, rocks) where a triangle already turns from the
+        // sun but the smooth normal still faces it, the rays went straight back into the mesh and the whole triangle went
+        // dark, its polygons showing. There the rays leave out what is within kTerminatorSkip (the surface's own facets;
+        // the game's N.L darkens it smoothly), ramping in from facets just facing the sun (kTerminatorFrom) to those just
+        // turned away (kTerminatorTo); what shades it from further away (a wall, a roof) still does. Lights' shadows do
+        // the same (light_shadow.hlsl: no rays at all from a triangle facing away).
+        const float facing = dot(n, to_sun);
+        float tmin = kTerminatorSkip * saturate((kTerminatorFrom - facing) / (kTerminatorFrom - kTerminatorTo));
+        // OpenRFG (VOM): never as far as the surface's own plane. From a surface turned away from the sun the rays cross
+        // its plane `off / -facing` out (the origin is `off` off it): on the surface itself when it is large, a roof's or
+        // a thin wall's inner side, which the game shades with its outer side's normal; skipped, the sun lit the rooms
+        // through their roofs (Parker's round tower: the dome and the walls under it in the sun, the beams' shadows on
+        // them). The skip stops at three quarters of the way (a flat surface meets the ray at its plane); a low-poly
+        // facet by the terminator crosses its plane far out, past its edges, and keeps most of its skip.
+        if (facing < 0.0) tmin = min(tmin, 0.75 * (0.02 + 0.002 * dist) / max(-facing, 1e-3));
         const float rotation = float(hash(id.x + id.y * 4099u + shadow.w * 16777619u) & 0xFFFFu) / 65536.0 * 6.2831853;
         float lit = 0.0;
         for (uint i = 0; i < rays; ++i) {
             const float radius = sqrt((float(i) + 0.5) / float(rays));
             const float angle = rotation + float(i) * 2.3999632;  // golden angle
             const float3 dir = normalize(to_sun + (t * cos(angle) + b * sin(angle)) * (radius * spread));
-            lit += sun_through(origin, dir);
+            lit += sun_through(origin, dir, tmin);
         }
         sun_seen = lit / float(rays);
     }

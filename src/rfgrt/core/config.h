@@ -41,6 +41,7 @@ struct Config {
     int shadow_rays = 2;          // rays per pixel and frame toward the sun, spread over its disk
     double shadow_sun_angle = 0.5;  // the sun's angular radius in degrees: the softness of penumbrae
     int shadow_filter_radius = 2;   // the spatial filter's radius in pixels (2: 5x5)
+    double shadow_terminator_skip = 0.5;  // OpenRFG (VOM) Shadows.TerminatorSkip (m; 0: off)
     int shadow_history = 12;        // frames the temporal accumulation averages at most (1: none)
     double shadow_specular = 0.0;   // the sun's specular a surface in full shadow keeps where the core traced it (the game's
                                     // shaders keep 0.05: its highlights then shine in the dark of path-traced interiors;
@@ -78,6 +79,10 @@ struct Config {
     // sunlit surfaces' (at most 32 times); at most 0.5, as those bounces feed back; 0: as the game draws them. Equal to
     // GI.SunBounceAlbedo, the rays need not ask whether the sun reaches what they hit.
     double gi_shade_bounce_albedo = 0.2;
+    // The particles that give light (GI.ScreenLight: the screens' particles, as a game with that seam hands them, OpenRFG64
+    // VOM's particle renderer; mirror/screen_quads.h): their light in the GI, times what the game draws them with (1 as drawn;
+    // 0: they light nothing, and none are taken).
+    double gi_screen_light = 1.0;
     double gi_sky_drawn = 1.0;    // the sky rays that get out see: 0 the game's ambient colour, 1 the drawn sky's colour at
                                   // the ambient's brightness, 2 the drawn sky as it is (about 4x darker); between: blends
     int gi_denoiser = 2;          // the GI's denoiser: 0 one 7x7 pass, 1 an edge-avoiding wavelet over ~61 x 61 pixels, 2 DLSS
@@ -97,18 +102,55 @@ struct Config {
     std::vector<double> gi_terrain_albedo;  // GI.TerrainAlbedo: r, g, b the rays give the terrain where nothing better is
                                             // known (default 0.032, 0.010, 0.002: the soil as the game draws it)
     bool gi_window_tint = true;   // the clear glass tints the sun's light through it, texel by texel (GI.WindowTint)
+    double gi_glass_tint = 1.0;   // OpenRFG64: what is seen through clear glass takes its colour (GI.GlassTint; 0: none)
+    bool gi_cloud_shadows = true; // the game's cloud shadows on the sunlight of the GI's hits, the fog and the glass (the
+                                  // direct sunlight has them from the game's ClbTexture either way)
+    double gi_emissive = 6.0;     // OpenRFG64: the light the solid emitters (rfg-lightsource: lamps, screens) give the rays,
+                                  // times their texture (the game's units: 4 a fully self-lit rfg-standard; 0 none)
+    bool gi_emitters = true;        // OpenRFG64 GI.Emitters: glowing particles, coronas and meshes light the rays (render/emitters.h)
+    double gi_emitter_light = 1.0;  // GI.EmitterLight: their light's scale
+    double gi_emitter_mesh = 1.0;   // GI.EmitterMesh: the glowing meshes' (lamps, screens)
+    double gi_emitter_saturation = 0.5;  // GI.EmitterSaturation: their light's colour kept (0 grey, 1 their own)
+    double gi_emitter_min_radius = 0.3;  // GI.EmitterMinRadius: the least size (m) a light counts as (no blow-out beside it)
+    double gi_clamp = 16.0;       // OpenRFG64 GI.Clamp: the most luminance one GI or reflection ray brings back (0: none)
+    // OpenRFG64 GI.Screens: texture names (pieces of them, comma-separated, any case) of screens that give off light
+    std::string gi_screens = "screen,monitor,display,metal_wksgj001,metal_wkjhy001";
+    double gi_self_lit = 0.5;     // OpenRFG64 GI.SelfLit: materials at least this self-illuminated are emitters too (0: none)
+    double gi_effect_glow = 3.0;  // OpenRFG64: the same for glowing effect surfaces (rfg-vfx-shield, -mask-scroll-a/b, -anim-fade)
+    double gi_glow = 0.0;         // the same for the glow halos the rays cross (rfg-vfx-glow, -glow2, -light-cone)
+    double gi_rim_light = 0.0;    // the characters' cloth's rim light (a glow along their edges turned from the sun,
+                                  // patch/rim_light.h) where the path tracer lights them: 0 none, 1 the game's
     bool gi_frosted_glass = true; // the patterned glass (rfg-eosglass) diffuses the light through it: no sunlight through
                                   // it, its panes glowing on their other side with it (0: a share of the sun through each)
     double gi_sky = 1.0;           // the sky's light (the game's ambient colour as the sky's radiance): 0 none, 1 the game's
 
     // [Fog] the game's fog made volumetric (with GI): its density, height falloff, start and colour, lit where the sun
     // and the sky reach it (light shafts, shadowed fog, darker indoors), in place of the game's over the lit opaque scene
-    // (patch/fog.h); the transparents keep the game's
+    // (patch/fog.h); the plain glass takes it too, at its own depth (patch/glass.h); the other transparents keep the game's
     bool fog_enabled = true;
     double fog_sun_share = 0.65;   // the share of the fog's colour the sun gives (the rest the sky): fog where both reach
                                    // is the game's colour
     double fog_anisotropy = 0.25;  // how much more of the sun's share the fog scatters toward the sun than away from it
                                    // (Henyey-Greenstein g: 0 even; the shafts stand out more looking toward the sun)
+    double fog_near = 0.5;         // the share kept of the fog the game leaves out near the camera (within its start:
+                                   // 15 to 30 m of its daytime fog): 0 the game's (none), 1 the fog from the camera on
+    int fog_history = 20;          // the most frames each froxel's light is averaged over (more: smoother, slower to follow)
+    int fog_rays = 1;              // rays from each froxel a frame, 1 to 4 (4 anyway while it has no history yet)
+    bool fog_filter = true;        // each froxel's light averaged with its neighbours' across the screen (a 3x3 tent)
+    bool fog_walls = true;         // the froxels' points behind the scene's surfaces left out of their light (a froxel
+                                   // across a wall no longer brings the lit fog beyond it into a dark room)
+    bool fog_glass = true;         // the plain glass fogged by it at its own depth (patch/glass.h); 0: the game's fog on it
+    // OpenRFG64: dust in the air where the sky is hidden (indoors, under roofs), lit by the sun through the windows and
+    // the grates (light shafts) and dimly by the sky: the share of the light it takes over 10 m (0: none, at most 0.9)
+    double fog_indoor_dust = 0.15;
+    double fog_indoor_dust_light = 1.0;  // how bright that dust shines in the light that reaches it (0 to 10)
+    bool fog_sky_haze = true;  // OpenRFG64 Fog.SkyHaze: the sky fogged as the terrain at the far plane (fog_apply.hlsl)
+    // OpenRFG (VOM) Fog.Bounce: how much the light the surfaces around send into the air lights the fog (what a ray from
+    // the air meets: the game's colour there, its glow, the screens' pictures; 0 none, 1 as traced)
+    double fog_bounce = 0.0;
+    // OpenRFG (VOM) Fog.LightsSurfaces: how much the fog's light lights the surfaces around it (a sunlit shaft the floor
+    // and the walls beside it); 0 none, 1 as traced
+    double fog_lights_surfaces = 0.0;
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)
@@ -117,6 +159,11 @@ struct Config {
     // eyes do; below 0 the game's amount, 0.3 to 0.5, which a path-traced room 10 to 30 times darker than the game's flat
     // fill left nearly black); brighter scenes keep the game's (patch/eye_adaption.h)
     double tonemap_eye_adaptation_dark = 1.0;
+    // OpenRFG64: a filmic curve blended over the game's tone curve (patch/filmic.h): 0 the game's alone, 1 all filmic
+    // (deeper shadows, brighter mid-tones, the same white); FilmicExposure scales what the curve is fed (1: the game's
+    // y 0.3 kept)
+    double tonemap_filmic = 0.5;
+    double tonemap_filmic_exposure = 1.0;
 
     // [Particles] while path tracing, the particles the game draws over everything (always on top: the camera's wind
     // dust) drawn with the sky instead, behind every world object (render/sky_particles.h); false: the game's
@@ -129,15 +176,24 @@ struct Config {
     bool refl_enabled = false;
     double refl_length = 100.0;    // the rays' length in metres
     double refl_gloss = 32.0;      // the lobe's exponent around the mirror direction (higher: sharper)
+    // OpenRFG64: each material's lobe exponent is its Specular_Power (0.1..128) times this, 8..1024; 0 every material
+    // Reflections.Gloss (also the fallback: the terrain, what has no Specular_Power)
+    double refl_gloss_scale = 1.0;
     bool refl_glass = true;        // the clear glass reflects (a mirror, Fresnel-weighted; with GI.Glass)
     double refl_glass_f0 = 0.2;    // its reflectance at normal incidence (Schlick's F0: plain glass 0.04, a mirror 1)
+    double refl_glass_opacity = 0.8;  // its own lit colour's opacity, times the game's (1: the game's; less: clearer glass)
     int refl_history = 6;          // the most frames averaged
     int refl_filter_radius = 1;    // the spatial filter's radius in pixels
+    double refl_blur_distance = 30.0;  // OpenRFG64: how far (m) a reflected thing is when it is blurred the most (0: none)
 
     // [Lights] shadows for the dynamic lights (render/lights.h), with the core (Host.Mode=3)
     bool lights_enabled = false;   // the visible point and spot lights get ray-traced shadow masks, at t15 for their passes
     int lights_max = 16;           // masks: the nearest lights get one, the others go unshadowed (no longer by the sun's)
     double lights_fixture = 0.3;   // metres around a light within which nothing shadows it (its lamp)
+    // OpenRFG (VOM) Lights.PathTraced: the game's point and spot lights path traced (mirror/traced_lights.h), their light
+    // passes not drawn (VOM's renderer hands them over; elsewhere render/lights.cpp's hook does); 0: drawn by the game,
+    // shadowed by Lights.Enabled's masks
+    bool lights_path_traced = false;
 
     // [Test]
     bool auto_load_save = false;  // main menu -> Load Game -> most recent save, without input
@@ -146,6 +202,8 @@ struct Config {
     bool ignore_focus = false;    // the game keeps running when its window is not in front (no quick pause)
     int exit_after_main_menu_s = 0;
     int exit_after_gameplay_s = 0;
+    int quit_after_gameplay_s = 0;  // the game's own quit at this gameplay second, as from its menu (its shutdown, its
+                                    // window destroyed, exit(), the libraries unloaded; the Exit ones end the process)
     int exit_after_s = 0;         // watchdog: the session ends after this long whatever happens
     std::vector<double> shots_at; // screenshots at these gameplay seconds (shot_<s>.png in the session folder)
     double kill_host_at_s = 0;    // ends the host at this gameplay second (tests the fallback)
@@ -153,7 +211,7 @@ struct Config {
     double test_fog_density = 1.0;  // Test.FogDensity: the volumetric fog's density over the game's fog's (tests: the
                                     // fog's structure seen in thick fog; the sky, the landmarks and see-through things
                                     // keep the game's)
-    int probe_key = 0x79;         // Test.ProbeKey: the key (virtual-key code; F10) that logs what the rays under the
+    int probe_key = 0x2D;         // Test.ProbeKey: the key (virtual-key code; Insert) that logs what the rays under the
                                   // crosshair meet: what shadows that spot, what the rays see there (0: none)
     double probe_at_s = 0;        // Test.ProbeAt: one probe at this gameplay second (tests)
     int probe_at_frame = -1;      // Test.ProbeAtFrame: one probe at this gameplay frame (a replay's frame number)
@@ -163,17 +221,15 @@ struct Config {
     std::vector<double> vanilla_at;  // Test.VanillaAt: Test.VanillaKey pressed at these gameplay seconds (tests)
     std::vector<double> glass_refl_at;  // Test.GlassReflectionsAt: the clear glass's reflections hidden, shown again, ...
                                         // at these gameplay seconds (A/B shots of one view)
+    std::vector<double> vehicle_glass_at;  // Test.VehicleGlassAt: the vehicles' windows solid (as before they were
+                                           // glass), glass again, ... at these gameplay seconds (A/B shots)
     int vanilla_key = 0x7A;       // Test.VanillaKey: the key (F11) that switches between the path tracing and the game's
                                   // own lighting and shadows, for comparing (the core keeps running; 0: none)
     std::wstring input_script;    // scripted mouse and keyboard input (test/input_script.h)
     int time_of_day = -1;         // the game clock set to this hour once gameplay starts, and held there (-1: the save's)
-    int test_dlss_cycle_s = 0;    // Test.DlssCycle: every this many gameplay seconds the next DLSS mode (1 to 5, then 0), as
-                                  // a game's DLSS setting changes it while playing (0: never)
     std::string test_display_rows;  // Test.DisplayRows: at the main menu (before AutoLoadSave's load), the display menu opened,
                                     // its general page saved (display_rows.png in the run folder), then these rows chosen and
                                     // accepted: "renderer=0|1,dlss=0..5,fg=0|1" (any of them)
-    int test_fg_cycle_s = 0;      // Test.FrameGenerationCycle: every this many gameplay seconds frame generation switched
-                                  // (on, off, ...), as a game's setting does while playing (0: never)
     std::string wrecking_crew;    // Test.WreckingCrew: main menu -> Wrecking Crew -> this map (its file name, as
                                   // wcdlc4, or its index; "current": the menu's) -> the match, instead of a save
 };

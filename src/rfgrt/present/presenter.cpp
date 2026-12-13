@@ -24,6 +24,8 @@
 #include "hooks/hooks.h"
 #include "present/framegen.h"
 #include "render/d3d_state.h"
+#include "render/seam.h"
+#include "rt/link.h"
 #if defined(RFGRT_STREAMLINE)
 #include "fg_motion_cs.h"  // dxc: g_fg_motion_cs
 #include "fg_ui_cs.h"      // dxc: g_fg_ui_cs
@@ -37,6 +39,7 @@ namespace {
 constexpr UINT kBuffers = 3;          // our swap chain's buffers (flip model), and the game's frame copies
 constexpr int kPresentSlot = 8;       // IDXGISwapChain::Present in the vtable
 constexpr DWORD kWaitLimitMs = 5000;  // our queue that far behind: that frame goes to the game's chain
+constexpr DWORD kCoreStopMs = 2000;   // the game quits: the core's last frames and its release (0.1-0.3 s)
 constexpr double kReportSeconds = 10.0;
 // A present through Streamline this long turns frame generation off (one as its inputs start excepted: DLSS-G makes its
 // feature then, 440-500 ms in Space Engineers).
@@ -88,6 +91,8 @@ struct State {
     bool set_up = false;
     bool setup_tried = false;
     bool broken = false;  // ours could not present: the game's chain from now on
+    bool window_gone = false;  // the game's window went (shut_down)
+    DWORD render_thread = 0;  // the game's presents' thread
     ComPtr<IDXGIFactory4> factory;
     IDXGIFactory2* proxy_factory = nullptr;  // Streamline's proxy of it (kept for good)
     bool streamline = false;                 // our queue and chain made through Streamline's proxies
@@ -106,6 +111,13 @@ struct State {
     ComPtr<ID3D12Fence> fence12;
     ComPtr<ID3D11Fence> fence11;
     UINT64 fence_value = 0;
+    // OpenRFG64: the copies' "ready" (Direct3D 11 signals, our queue waits) on a fence of its own: on the one fence above
+    // with one counter, Direct3D 11 signalling the next frame's ready before our queue signalled this frame's done set the
+    // fence back (2k+3, then 2k+2): a shared fence's value going down, waits that never ended, GPU resets as the game came
+    // back to the foreground (its chain's present mode changing slowed our queue). Each fence now has one signaller.
+    ComPtr<ID3D12Fence> ready12;
+    ComPtr<ID3D11Fence> ready11;
+    UINT64 ready_value = 0;
     ComPtr<ID3D12CommandAllocator> allocators[kBuffers];
     UINT64 allocator_done[kBuffers] = {};  // the fence value once Direct3D 12 finished the slot's list
     ComPtr<ID3D12GraphicsCommandList> list;
@@ -148,7 +160,10 @@ struct State {
     bool passes_broken = false;
     int64_t last_inputs = 0;           // QPC of the last present with frame generation's inputs
     bool long_present_allowed = false;  // a run of inputs starting (after a second or more without) allows one
-} s;
+};
+// Never destroyed: the libraries its objects live in (Streamline's plugins, Direct3D) can be unloaded before this one at
+// the process's exit, and releasing them then was an access violation. shut_down releases what has to go before that.
+State& s = *new State;
 
 bool active() { return s.wanted.load(std::memory_order_relaxed) || s.presenter_only; }
 
@@ -241,7 +256,7 @@ bool wait_for(UINT64 value) {
 bool wait_idle() { return wait_for(s.fence_value); }
 
 // Frame generation switched off: our window hidden and DLSS-G off, the game's chain presents; our chain is kept for the
-// next switch on (DLSS-G does not generate again on a new chain once it has on one: Test.FrameGenerationCycle, take 3).
+// next switch on (DLSS-G does not generate again on a new chain once it has on one: found switching it while playing).
 void pause_ours() {
     if (!s.shown) return;
     PostMessageW(s.child.load(), kHideMessage, 0, 0);
@@ -316,11 +331,48 @@ void make_child() {
         static_cast<void*>(s.parent), client.right - client.left, client.bottom - client.top, GetCurrentThreadId());
 }
 
-// The game's window procedure under ours: our window made when the render thread asks, everything else passed on.
+// The game's window goes, so the game quits: what stands on Streamline ended while its plugins, NGX and their threads
+// still run (framegen::shut_down says what leaving it to the process's exit did). In the window's own procedure: its
+// thread is the render thread, so no frame is under way and our window, its child, is still there. The core goes first:
+// Streamline shuts NGX down for the whole process, the core's Ray Reconstruction with it. Where one of them does not end,
+// the rest is left as it was before: to the process's exit.
+void shut_down() {
+    if (s.window_gone || !framegen::started()) return;
+    s.window_gone = true;
+    s.broken = true;  // the game's chain presents, should a frame still come
+    const DWORD thread = GetCurrentThreadId();
+    if (s.render_thread && s.render_thread != thread) {
+        LOG("presenter: the game's window goes on thread %lu, its frames came from %lu: Streamline left to the process's exit",
+            thread, s.render_thread);
+        return;
+    }
+    const int64_t start = session::qpc();
+    if (!rtlink::core_link().request_stop(kCoreStopMs)) return;  // (logged)
+    const double core_ms = ms_since(start);
+    release_ours();
+    if (s.chain) return;  // (logged)
+    framegen::shut_down();
+    LOG("presenter: the game's window goes: the core, our swap chain and Streamline ended in %.0f ms (the core %.0f)",
+        ms_since(start), core_ms);
+}
+
+// The game's window procedure under ours: our window made when the render thread asks, the end of the game's window,
+// everything else passed on.
 LRESULT CALLBACK parent_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == kCreateMessage) {
         make_child();
         return 0;
+    }
+    if (message == WM_DESTROY) shut_down();
+    // OpenRFG64: tabbing out and back in, timed in the log (two GPU resets came near a tab-out: cause or effect?)
+    if (message == WM_ACTIVATEAPP) LOG("presenter: the game %s the foreground", wparam ? "came to" : "left");
+    else if (message == WM_SIZE) {
+        static bool minimized = false;
+        if ((wparam == SIZE_MINIMIZED) != minimized) {
+            minimized = wparam == SIZE_MINIMIZED;
+            LOG("presenter: the game's window %s (%ux%u)", minimized ? "minimized" : "restored", unsigned(LOWORD(lparam)),
+                unsigned(HIWORD(lparam)));
+        }
     }
     return CallWindowProcW(s.parent_proc, window, message, wparam, lparam);
 }
@@ -383,6 +435,13 @@ bool set_up(IDXGISwapChain* game) {
     if (SUCCEEDED(hr)) {
         hr = s.d3d11_5->OpenSharedFence(fence_handle, IID_PPV_ARGS(&s.fence11));
         CloseHandle(fence_handle);
+    }
+    HANDLE ready_handle = nullptr;
+    if (SUCCEEDED(hr)) hr = s.d3d12->CreateFence(0, D3D12_FENCE_FLAG_SHARED, IID_PPV_ARGS(&s.ready12));
+    if (SUCCEEDED(hr)) hr = s.d3d12->CreateSharedHandle(s.ready12.Get(), nullptr, GENERIC_ALL, nullptr, &ready_handle);
+    if (SUCCEEDED(hr)) {
+        hr = s.d3d11_5->OpenSharedFence(ready_handle, IID_PPV_ARGS(&s.ready11));
+        CloseHandle(ready_handle);
     }
     // Our queue made through Streamline's device proxy (it sees the queue the chain presents on), the chain through its
     // factory proxy (ensure_ours).
@@ -863,6 +922,30 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
         s.broken = true;
         return false;
     }
+    // OpenRFG64 speed: frame generation wanted but unable to run here at all (no DLSS-G on this GPU, no Streamline: the
+    // reason stays for the process), and ours not asked for itself (FrameGeneration.Presenter): our path only copied
+    // the game's frame and presented it again (1.2-1.4 ms of the render thread a frame). The game's chain presents, as
+    // with frame generation off.
+    if (!s.presenter_only && *framegen::unavailable()) {
+        LOG("presenter: frame generation cannot run (%s): the game's swap chain presents", framegen::unavailable());
+        release_ours();
+        s.broken = true;
+        return false;
+    }
+    // OpenRFG64: a GPU reset (a hang anywhere on the adapter: the driver resets it) removes our device. Its fences then
+    // read as done and its Present fails quietly, so our window stayed over the game's showing the last frame while the
+    // game ran on under it (a "freeze"). Ours hidden and dropped; the game's own chain, which survives, presents.
+    if (s.d3d12) {
+        const HRESULT removed = s.d3d12->GetDeviceRemovedReason();
+        if (removed != S_OK) {
+            LOG("presenter: our device was removed (0x%08lX, a GPU reset): the game's swap chain presents from now on",
+                static_cast<unsigned long>(removed));
+            ++s.stats.failed;
+            release_ours();
+            s.broken = true;
+            return false;
+        }
+    }
     ask_child();
     const HWND child = s.child.load();
     if (!child) return false;  // until the game window's thread made it
@@ -891,8 +974,8 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
     if (s.allocator_done[slot]) s.immediate4->Wait(s.fence11.Get(), s.allocator_done[slot]);
     s.immediate->CopyResource(s.frame11[slot].Get(), back_buffer.Get());
     back_buffer.Reset();  // the game resizes its chain only without references to its buffers
-    const UINT64 ready = ++s.fence_value;
-    s.immediate4->Signal(s.fence11.Get(), ready);
+    const UINT64 ready = ++s.ready_value;
+    s.immediate4->Signal(s.ready11.Get(), ready);
     s.immediate->Flush();
     // Direct3D 12: into our current back buffer, after the copy.
     if (!wait_for(s.allocator_done[slot])) {
@@ -950,7 +1033,7 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
         ++s.stats.failed;
         return false;
     }
-    s.queue->Wait(s.fence12.Get(), ready);
+    s.queue->Wait(s.ready12.Get(), ready);
     ID3D12CommandList* lists[] = {list};
     s.queue->ExecuteCommandLists(1, lists);
     const UINT64 done = ++s.fence_value;
@@ -987,7 +1070,7 @@ bool present_ours(IDXGISwapChain* game, UINT sync_interval, HRESULT& result) {
         }
     }
     ++s.frames;
-    if (FAILED(result) && result != DXGI_ERROR_DEVICE_REMOVED && result != DXGI_ERROR_DEVICE_RESET) {
+    if (FAILED(result)) {  // OpenRFG64: a removed or reset device too (it was taken for a success: see above)
         LOG("presenter: our Present failed (0x%08lX): the game's swap chain presents from now on",
             static_cast<unsigned long>(result));
         ++s.stats.failed;
@@ -1016,6 +1099,8 @@ HRESULT STDMETHODCALLTYPE d_present(IDXGISwapChain* self, UINT sync_interval, UI
     // the game's chain (the one its frames end with) is taken over, ours and test presents go through as they are.
     if (s.on_seam) s.game = self;
     if (self == s.game && (flags & DXGI_PRESENT_TEST) == 0) {
+        s.render_thread = GetCurrentThreadId();
+        seam::gpu_frame_end();  // OpenRFG64 timing: the game's GPU frame split (logged with the seam's numbers)
         if (active() && !s.broken) {
             HRESULT result = S_OK;
             if (present_ours(self, sync_interval, result)) {
@@ -1049,7 +1134,8 @@ bool install(const Config& cfg, bool switchable) {
     s.presenter_only = cfg.fg_presenter;
     s.wanted.store(cfg.fg_enabled);
     framegen::set_wanted(cfg.fg_enabled);
-    // OpenRFG64 VOM: the seams of its present and of its scene's end, always (its row switches while playing).
+    // OpenRFG64 VOM: the seams of its present and of its scene's end, always (its row switches after the start, at the
+    // main menu).
     if (hooks::seam("IDXGISwapChain::Present", reinterpret_cast<void*>(&d_present), reinterpret_cast<void**>(&s.original))) {
         s.on_seam = true;
         const bool scene = hooks::seam("openrfg_scene_drawn", reinterpret_cast<void*>(&d_scene_drawn),

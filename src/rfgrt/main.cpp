@@ -3,6 +3,7 @@
 // for a 64-bit rfg.exe. See research/docs.
 #include <windows.h>
 
+#include <cmath>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -19,6 +20,8 @@
 #include "hooks/binding.h"
 #include "hooks/hooks.h"
 #include "menu/display_rows.h"
+#include "mirror/screen_quads.h"
+#include "mirror/traced_lights.h"
 #include "mirror/geometry.h"
 #include "mirror/instances.h"
 #include "mirror/textures.h"
@@ -26,6 +29,7 @@
 #include "render/gi.h"
 #include "render/lights.h"
 #include "render/seam.h"
+#include "render/emitters.h"
 #include "render/sky_particles.h"
 #include "rt/link.h"
 #include "test/automation.h"
@@ -111,6 +115,7 @@ void init() {
     link.shadow_sun_angle = float(cfg.shadow_sun_angle);
     link.shadow_filter_radius = cfg.shadow_filter_radius;
     link.shadow_history = cfg.shadow_history;
+    link.shadow_terminator_skip = float(cfg.shadow_terminator_skip < 0.0 ? 0.0 : cfg.shadow_terminator_skip > 2.0 ? 2.0 : cfg.shadow_terminator_skip);
     // The path-traced irradiance holds the occlusion already: no ambient occlusion rays on top of it (R stays 1), unless
     // AO.WithGI asks for them.
     const bool gi_traced = cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
@@ -132,6 +137,12 @@ void init() {
     link.gi_shade_bounce_albedo =
         float(cfg.gi_shade_bounce_albedo < 0.0 ? 0.0 : cfg.gi_shade_bounce_albedo > 0.5 ? 0.5 : cfg.gi_shade_bounce_albedo);
     link.gi_sky = float(cfg.gi_sky >= 0.0 ? cfg.gi_sky : 0.0);
+    // the particles that give light: taken only for a GI that traces (mirror/screen_quads.h)
+    link.gi_screen_light = gi_traced ? float(cfg.gi_screen_light < 0.0 ? 0.0 : cfg.gi_screen_light > 64.0 ? 64.0 : cfg.gi_screen_light) : 0.0f;
+    screen_quads::set_enabled(link.gi_screen_light > 0.0f);
+    // OpenRFG (VOM): the game's lights path traced (with the GI, which samples them)
+    traced_lights::set_enabled(cfg.lights_path_traced && cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_enabled &&
+                               cfg.host_mode == rfgrt_ipc::kModeSunShadows);
     link.gi_cache = cfg.gi_cache;
     link.gi_glass = cfg.gi_glass;
     link.gi_denoiser = cfg.gi_denoiser < 0 ? 0 : cfg.gi_denoiser > 2 ? 2 : cfg.gi_denoiser;
@@ -144,18 +155,38 @@ void init() {
     link.fog_sun_share = float(cfg.fog_sun_share < 0.0 ? 0.0 : cfg.fog_sun_share > 1.0 ? 1.0 : cfg.fog_sun_share);
     link.fog_anisotropy = float(cfg.fog_anisotropy < -0.9 ? -0.9 : cfg.fog_anisotropy > 0.9 ? 0.9 : cfg.fog_anisotropy);
     link.fog_density = float(cfg.test_fog_density < 0.0 ? 0.0 : cfg.test_fog_density > 100.0 ? 100.0 : cfg.test_fog_density);
+    link.fog_near = float(cfg.fog_near < 0.0 ? 0.0 : cfg.fog_near > 1.0 ? 1.0 : cfg.fog_near);
+    link.fog_history = cfg.fog_history < 1 ? 1 : cfg.fog_history > 200 ? 200 : cfg.fog_history;
+    link.fog_rays = cfg.fog_rays < 1 ? 1 : cfg.fog_rays > 4 ? 4 : cfg.fog_rays;
+    link.fog_filter = cfg.fog_filter;
+    link.fog_walls = cfg.fog_walls;
+    link.fog_glass = cfg.fog_glass;
+    link.fog_sky_haze = cfg.fog_sky_haze;
+    link.fog_bounce = float(cfg.fog_bounce > 0.0 ? (cfg.fog_bounce < 10.0 ? cfg.fog_bounce : 10.0) : 0.0);  // OpenRFG (VOM)
+    link.fog_lights_surfaces = float(cfg.fog_lights_surfaces > 0.0 ? (cfg.fog_lights_surfaces < 10.0 ? cfg.fog_lights_surfaces : 10.0) : 0.0);
+    {  // OpenRFG64 Fog.IndoorDust: the share of the light taken over 10 m, as an extinction per metre
+        const double share = cfg.fog_indoor_dust < 0.0 ? 0.0 : cfg.fog_indoor_dust > 0.9 ? 0.9 : cfg.fog_indoor_dust;
+        link.fog_dust = float(-std::log(1.0 - share) / 10.0);
+        link.fog_dust_light = float(cfg.fog_indoor_dust_light < 0.0 ? 0.0 : cfg.fog_indoor_dust_light > 10.0 ? 10.0 : cfg.fog_indoor_dust_light);
+    }
     link.gi_sky_drawn = float(cfg.gi_sky_drawn < 0.0 ? 0.0 : cfg.gi_sky_drawn > 2.0 ? 2.0 : cfg.gi_sky_drawn);
     link.refl_enabled = cfg.refl_enabled && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
     link.refl_length = float(cfg.refl_length > 1.0 ? cfg.refl_length : 1.0);
     link.refl_gloss = float(cfg.refl_gloss > 1.0 ? cfg.refl_gloss : 1.0);
     link.refl_history = cfg.refl_history > 1 ? cfg.refl_history : 1;
     link.refl_filter_radius = cfg.refl_filter_radius >= 0 ? cfg.refl_filter_radius : 0;
+    link.refl_blur_distance = cfg.refl_blur_distance > 0.0 ? float(cfg.refl_blur_distance) : 0.0f;
     link.refl_glass = cfg.refl_glass && cfg.gi_glass;
     link.refl_glass_f0 = float(cfg.refl_glass_f0 < 0.0 ? 0.0 : cfg.refl_glass_f0 > 1.0 ? 1.0 : cfg.refl_glass_f0);
     link.frosted_glass = cfg.gi_frosted_glass;
     link.window_tint = cfg.gi_window_tint && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
+    // OpenRFG64 GI.GlassTint: with the glass's light (its pipeline sets the panes up) and the GI's view (gi::on_lit)
+    link.glass_tint = cfg.gi_glass && cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_mode == rfgrt_ipc::kModeSunShadows
+                          ? float(cfg.gi_glass_tint < 0.0 ? 0.0 : cfg.gi_glass_tint > 1.0 ? 1.0 : cfg.gi_glass_tint)
+                          : 0.0f;
     link.tlas_fast_trace = cfg.tlas_fast_trace;
     link.dred = cfg.host_dred;
+    link.gi_clamp = float(cfg.gi_clamp > 0.0 ? cfg.gi_clamp : 0.0);  // OpenRFG64 GI.Clamp
     if (cfg.gi_terrain_albedo.size() >= 3)
         for (int i = 0; i < 3; ++i)
             link.terrain_albedo[i] = float(cfg.gi_terrain_albedo[size_t(i)] < 0.0 ? 0.0 : cfg.gi_terrain_albedo[size_t(i)] > 1.0 ? 1.0
@@ -169,11 +200,15 @@ void init() {
     rtlink::core_link().configure(link);
     // the materials' diffuse maps for the rays' hits: only where rays look at surfaces (GI, reflections), with the mirror
     textures::set_enabled(cfg.gi_textures && link.snapshots && (link.gi_rays > 0 || link.refl_enabled));
+    textures::set_emission(cfg.gi_emissive, cfg.gi_glow, cfg.gi_self_lit, cfg.gi_effect_glow);
+    textures::set_gloss(cfg.refl_gloss_scale);  // OpenRFG64: Reflections.GlossScale (per-material reflection sharpness)
+    textures::set_screens(cfg.gi_screens);  // OpenRFG64: GI.Screens  // OpenRFG64: lamps, screens and glow halos light the rays' hits
     LOG("textures: the materials' diffuse maps %s", textures::enabled() ? "go to the core for the rays' hits (GI.Textures)"
                                                                         : "stay the game's (every hit a plain grey)");
     if (!lights::install(cfg)) LOG("lights hooks failed: no shadows for the dynamic lights");
     if (!gi::install(cfg)) LOG("gi hooks failed: no global illumination");
     sky_particles::install(cfg);  // logs its own outcome
+    emitters::install(cfg);       // OpenRFG64: glowing particles, coronas and meshes light the rays (logs its own)
     if (!seam::install(cfg)) {
         LOG("frame seam hooks failed: plugin stays inactive");
         return;
@@ -304,6 +339,28 @@ extern "C" __declspec(dllexport) void rfgrt_set_frame_generation(int on) {
 extern "C" __declspec(dllexport) void rfgrt_set_binding(const rfgrt_binding* binding) {
     if (binding) hooks::set_binding(*binding);
 }
+
+// For a game whose particle renderer hands the particles that give light (OpenRFG64 VOM's, the screens'; hooks/binding.h
+// rfgrt_screen_quad): while it draws them (mirror/screen_quads.h). Ignored unless rfgrt_screen_quads_on.
+extern "C" __declspec(dllexport) void rfgrt_screen_quads(const rfgrt_screen_quad* quads, unsigned int count) {
+    screen_quads::add(quads, count);
+}
+
+// Whether the path tracer takes them (GI.ScreenLight with a GI that traces): the game then gives those particles no light
+// of its own while path tracing. From InitializeASI on.
+extern "C" __declspec(dllexport) int rfgrt_screen_quads_on() { return screen_quads::enabled() ? 1 : 0; }
+
+// OpenRFG (VOM): the game's point and spot lights, as VOM's render_lighting_passes would have drawn them (hooks/binding.h
+// rfgrt_scene_light), for the path tracer to light the frame with (mirror/traced_lights.h). Asked through
+// rfgrt_scene_lights_on: while it answers 1, the renderer draws no light pass for them.
+extern "C" __declspec(dllexport) void rfgrt_scene_lights(const rfgrt_scene_light* lights, unsigned int count) {
+    traced_lights::add(lights, count);
+}
+extern "C" __declspec(dllexport) int rfgrt_scene_lights_on() { return traced_lights::enabled() && active::on() ? 1 : 0; }
+
+// For a game that hazes its sky and landmarks itself (OpenRFG64's rl_scene_renderer.cpp, [graphics] sky_haze): nonzero
+// when the core's fog (Fog.SkyHaze) did that over about the last frame. Call once a frame.
+extern "C" __declspec(dllexport) int rfgrt_sky_hazed() { return gi::sky_hazed() ? 1 : 0; }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {

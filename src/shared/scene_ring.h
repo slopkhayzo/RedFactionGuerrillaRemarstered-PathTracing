@@ -39,8 +39,12 @@ enum MeshSource : uint32_t {
 //   uint8_t  skin[8 * vertex_count]              (kMeshSkinned: each vertex's 4 bone indices, then its 4 weights, unorm)
 //   float    uv[2 * vertex_count]                (kMeshUV: each vertex's texture coordinates, TexCoord0 as the game's
 //                                                 vertex shaders scale it; the materials' tiling not applied)
+//   uint32_t normal[vertex_count]               (kMeshNormals, with kMeshUV: unorm8 x, y, z, 0 a vertex)
 constexpr uint32_t kMeshSkinned = 1;  // MeshAdd::flags: skinned on the GPU by the game (rl_skin_instance's palette)
 constexpr uint32_t kMeshUV = 2;       // MeshAdd::flags: texture coordinates follow
+// OpenRFG (VOM): MeshAdd::flags: each vertex's normal follows the texture coordinates (with kMeshUV only), its mesh's
+// own space, unorm8 x, y, z (n * 0.5 + 0.5) and a zero byte: the smooth normal the game shades with, for the GI
+constexpr uint32_t kMeshNormals = 4;
 struct MeshAdd {
     RecordHeader h;
     uint32_t id;  // the plugin's number for the mesh, never reused in a session
@@ -90,9 +94,28 @@ struct MaterialEntry {
     uint32_t texture;          // the diffuse map: the core's texture id (TextureAdd), or kNoTexture
     float tiling[2];           // Diffuse_Map_TilingU, _TilingV (1 without)
     float color[3];            // Diffuse_Color's rgb (1 without)
-    float self_illumination;   // Self_Illumination: the lit colour goes from albedo x light to albedo x 4 (0 without)
-    uint32_t flags;            // none yet
+    float self_illumination;   // Self_Illumination: the lit colour goes from albedo x light to albedo x 4 (0 without);
+                               // with kMaterialEmitter, the light it gives off instead (GI.Emissive, GI.Glow)
+    uint32_t flags;            // kMaterial*
+    // OpenRFG64: the reflections' lobe exponent for this material (Specular_Power x Reflections.GlossScale, clamped by the
+    // plugin; mirror/textures.cpp); 0 unset: Reflections.Gloss (reflect_trace.hlsl)
+    float gloss;
 };
+// OpenRFG64: a material that gives off light of its own (rfg-lightsource: lamps, screens, signs; the rfg-vfx-glow
+// shaders: the halos drawn over them): its texture times its colour times self_illumination, for the rays. Solid, it is
+// what a ray hitting it brings back; transparent (the halos), what a ray crossing it gathers (trace_common.hlsli panes).
+constexpr uint32_t kMaterialEmitter = 1u;
+// OpenRFG64: the plugin's alone (pack_material leaves it out): an emitter that is a surface of light (GI.EffectGlow: a
+// force field), never made a point light for its mesh (render/emitters.h add_mesh)
+constexpr uint32_t kMaterialArea = 2u;
+// OpenRFG64: the terrain's baked colour map (mirror/textures.h terrain_colour): its texture gives the detail only, over
+// GI.TerrainAlbedo and the radiance cache's light (trace_common.hlsli hit_surface), not a material's colour: lit as a
+// material under the full sun, the ground in mirrors came out far brighter than the game draws it
+constexpr uint32_t kMaterialTerrain = 4u;
+// OpenRFG64: an alpha-tested material (rl_material_data::mat_flags 0x02 without 0x10, as rl_renderer.cpp sets the alpha
+// test; not transparent): rays pass where its diffuse map's alpha is under 128/255 (materials.hlsli rtq_solid_at), so
+// fences and grates cast their holes' shadows
+constexpr uint32_t kMaterialAlphaTest = 8u;
 
 // A material's texture for the rays (mirror/textures.cpp): a copy of the game's, its mips from at most 256 texels down,
 // shared with the core (an NT handle duplicated into its process: the core closes it), for the core's table at `id`
@@ -110,10 +133,10 @@ struct TextureAdd {
 constexpr uint64_t align8(uint64_t n) { return (n + 7) & ~uint64_t(7); }
 
 struct MeshLayout {
-    uint64_t positions, indices, submeshes, ranges, skin, uv, bytes;  // offsets from the record's start, and its size
+    uint64_t positions, indices, submeshes, ranges, skin, uv, normals, bytes;  // offsets from the record's start, its size
 };
 inline MeshLayout mesh_layout(uint64_t vertex_count, uint64_t index_count, uint64_t index_bytes, uint64_t submesh_count,
-                              uint64_t range_count, bool skinned = false, bool uv = false) {
+                              uint64_t range_count, bool skinned = false, bool uv = false, bool normals = false) {
     MeshLayout l{};
     l.positions = sizeof(MeshAdd);
     l.indices = l.positions + align8(vertex_count * 12);
@@ -121,7 +144,8 @@ inline MeshLayout mesh_layout(uint64_t vertex_count, uint64_t index_count, uint6
     l.ranges = l.submeshes + align8(submesh_count * sizeof(Submesh));
     l.skin = l.ranges + align8(range_count * sizeof(Range));
     l.uv = l.skin + (skinned ? align8(vertex_count * 8) : 0);
-    l.bytes = l.uv + (uv ? align8(vertex_count * 8) : 0);
+    l.normals = l.uv + (uv ? align8(vertex_count * 8) : 0);
+    l.bytes = l.normals + (uv && normals ? align8(vertex_count * 4) : 0);
     return l;
 }
 

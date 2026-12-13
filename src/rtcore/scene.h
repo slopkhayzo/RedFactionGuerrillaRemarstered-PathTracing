@@ -41,12 +41,19 @@ public:
     // in `materials` (bit i: material map entry i); *geometries: how many it has.
     uint32_t material_geometries(uint32_t mesh_id, uint32_t submesh, uint32_t materials, uint32_t* geometries) const;
     // A mesh's glass by material map entry (kMeshMaterials: bit i entry i): false if the plugin sent none (or none there)
+    // A texture id the core has opened (its table entry holds it).
+    bool texture_ready(uint32_t id) const { return id < texture_ok_.size() && texture_ok_[id] != 0; }
     bool mesh_glass(uint32_t mesh_id, uint32_t* clear, uint32_t* translucent) const {
         auto it = mesh_glass_.find(mesh_id);
         if (it == mesh_glass_.end()) return false;
         *clear = it->second.first;
         *translucent = it->second.second;
         return true;
+    }
+    // OpenRFG64: a mesh's alpha-tested material map entries with a texture (bit i entry i; 0: none)
+    uint32_t mesh_alpha(uint32_t mesh_id) const {
+        auto it = mesh_alpha_.find(mesh_id);
+        return it == mesh_alpha_.end() ? 0u : it->second;
     }
     // The plugin sent the mesh's materials (kMeshMaterials)
     bool has_materials(uint32_t mesh_id) const { return mesh_materials_.count(mesh_id) != 0; }
@@ -57,6 +64,9 @@ public:
     // done: positions (float3), skin (4 bone indices, 4 weights a vertex), indices; the submesh's ranges.
     struct SkinView {
         D3D12_GPU_VIRTUAL_ADDRESS positions = 0, skin = 0, indices = 0;
+        // OpenRFG (VOM): the bind pose's vertex normals, in the texture coordinates' stream (12 bytes a vertex, the normal
+        // at 8: skin.hlsl poses them); 0: none
+        D3D12_GPU_VIRTUAL_ADDRESS uv_normals = 0;
         uint32_t vertex_count = 0, index_count = 0, index_bytes = 0;
         const rfgrt_scene::Range* ranges = nullptr;
         uint32_t range_count = 0;
@@ -110,6 +120,7 @@ public:
         uint64_t indices_at = 0, skin_at = 0, tables_at = 0;
         std::vector<uint32_t> table_at;
         bool skinned = false;
+        uint64_t uv_normals_at = 0;  // OpenRFG (VOM): the texture coordinates with the vertex normals beside them (0: none)
         uint32_t material_slot = 0xFFFFFFFFu;  // in the materials buffer (none: past kMaterialSlots)
     };
 
@@ -149,6 +160,7 @@ private:
     void logf(const char* fmt, ...);
 
     std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> mesh_glass_;  // kMeshMaterials: clear, translucent
+    std::unordered_map<uint32_t, uint32_t> mesh_alpha_;  // OpenRFG64: alpha-tested entries (mesh_alpha)
 
     // Materials: each mesh's packed entries as the plugin sent them (kept by mesh id whether or not the mesh is here yet),
     // the slots (free list; a freed slot waits for the frames that may read it), the buffer and its upload space.

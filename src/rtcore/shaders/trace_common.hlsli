@@ -2,21 +2,15 @@
 // each pixel's surface from the game's depth, and the light leaving a surface a ray hits.
 
 #define RT_INSTANCE_TABLE instances  // (rt_query.hlsli: which glass geometries are translucent)
+// OpenRFG64: alpha-tested materials let rays through their holes (materials.hlsli rtq_solid_at)
+#define RTQ_SOLID(q) rtq_solid_at(q.CandidateInstanceID(), q.CandidateGeometryIndex(), q.CandidatePrimitiveIndex(), \
+                                  q.CandidateTriangleBarycentrics())
 #include "rt_query.hlsli"
 RaytracingAccelerationStructure scene : register(t5);
 // per InstanceID: x the page (bits 0-7) and the translucent glass geometries (bits 8-31: geometry g at bit 8 + g; tlas.cpp),
 // positions, indices (bit 31: 16-bit), table
 StructuredBuffer<uint4> instances : register(t6);
-ByteAddressBuffer pages[64] : register(t0, space1);  // the geometry pool
-// The meshes' materials (scene.h): a slot of 32 entries a mesh (its index in its geometry table's header), an entry per
-// material map entry: x bits 0-15 its diffuse map's texture + 1 (0: none), bit 31 set when the entry is known; y its
-// tiling (half2); z its colour's r and g (half2); w its colour's b and its self-illumination (half2).
-static const uint kMaterialSlots = 16384;
-static const uint kMaterialEntries = 32;
-static const uint kMaterialTextures = 4096;
-StructuredBuffer<uint4> materials : register(t7);
-Texture2D<float4> material_textures[4096] : register(t0, space2);
-SamplerState material_sampler : register(s1);  // linear, wrapping
+#include "materials.hlsli"  // OpenRFG64: pages, materials, their textures, index_at, rtq_solid_at
 Texture2D<float> depth : register(t0);
 Texture2D<float4> radiance : register(t1);   // the game's lit colour of the previous frame (its units), the opaque scene
 Texture2D<float> prev_depth : register(t2);  // that frame's depth
@@ -34,7 +28,8 @@ cbuffer Frame : register(b0) {
     float4 sun;           // xyz: toward the sun; w: 1 when there is a sun
     uint2 size;
     float tolerance;
-    uint flags;           // 2: reversed depth; 16: the previous frame's lit colour and depth are there
+    uint flags;           // 2: reversed depth; 16: the previous frame's lit colour and depth are there; 256: the screens'
+                          // picture quads are in the TLAS (screens_along)
     uint4 shadow;         // w: frame
     float4 reproject[4];  // render-offset space now -> the previous frame's clip space (row-vector)
     float4 prev;          // the previous frame's P22, P32, depth range end
@@ -50,28 +45,54 @@ cbuffer Frame : register(b0) {
     float4 sky_probe;     // x: 1 with the drawn sky; y: the cosine of the angle about the sun it leaves out; z: GI.SkyDrawn;
                           // w: the tangent of the sun's angular radius (Shadows.SunAngle)
     // the volumetric fog (fog_common.hlsli)
-    float4 fog;           // the game's fog: its density a, height falloff b, start c; w 1
+    float4 fog;           // the game's fog: its density a, height falloff b, start c; w: the share of the fog kept within
+                          // its start (Fog.Near; 0 the game's: none)
     float4 fog_color;     // rgb: the game's fogColor; w: the sun's share of the fog's light (Fog.SunShare)
     float4 fog2;          // x: the scattering's anisotropy (Fog.Anisotropy); y, z: the froxel grid's near and far depth (m);
                           // w: its slices
-    float4 fog3;          // x, y: froxels across the screen; z: 1 when the previous frame's grid is there; w: frames averaged
+    float4 fog3;          // x, y: froxels across the screen; z: 1 when the previous frame's grid is there; w: the most
+                          // frames each froxel's light is averaged over (Fog.History)
     float4 glass;         // the clear glass's reflections (glass_light.hlsl): x its reflectance at normal incidence
                           // (Reflections.GlassReflectance), y 1 when they are on (Reflections.Glass)
-    float4 probe;         // xy: where the probe aims (probe.hlsl), fractions of the screen (Test.ProbePixel)
-    float4 terrain;       // rgb: the albedo of a surface whose material is not known, the terrain (GI.TerrainAlbedo)
+    float4 probe;         // xy: where the probe aims (probe.hlsl), fractions of the screen (Test.ProbePixel); OpenRFG64:
+                          // z the indoor dust's extinction per metre (Fog.IndoorDust), w its brightness (fog_integrate)
+    float4 terrain;       // rgb: the albedo of a surface whose material is not known, the terrain (GI.TerrainAlbedo); w:
+                          // GI.Clamp (ray_clamp)
     float4 upscale;       // DLSS (dlss.h): xy the GI's render size (0: the frame's), zw the sample's offset from each of its
                           // pixels' centres (its pixels, y down); gi_size, gi_source
+    float4 fog4;          // the volumetric fog: x the rays from each froxel a frame (Fog.Rays), y 1 when the froxels' light
+                          // is smoothed across the screen before it is summed (Fog.Filter), z 1 when it is written in front
+                          // of the clear glass too (fog_apply.hlsl; the glass's reflections are then left unfaded), w 1
+                          // when the froxels' points behind the scene's surfaces are left out (Fog.Walls, fog_inject.hlsl)
+    float4 cloud;         // the game's cloud shadows (frame_scene.h): xy the scale from a point's x and z to the cloud
+                          // texture's uv, zw its offset (the scroll)
+    float4 cloud2;        // x, y: the shadow's scale and bias; z: the cloud texture's id + 1 (asuint; 0 none); w: OpenRFG64
+                          // Fog.SkyHaze's far plane (m; 0 off: fog_apply.hlsl, sky_resolve.hlsl hazed)
 };
 
 static const float PI = 3.14159265;
 
-// The game's fog's transmittance from the camera to a point v away from it (render-offset space, y up; fog_common.hlsli).
-// 1 without the fog's constants (Fog.Enabled=0).
+// OpenRFG64 GI.Clamp (terrain.w): the radiance one GI or reflection ray brings back, scaled down to at most this
+// luminance (0: as traced). A small bright emitter met by one ray in thousands lit its pixel for a frame: fireflies the
+// denoiser smeared into flicker, and the eye's adaptation followed them.
+// OpenRFG (VOM): by its brightest channel, not its luminance: a saturated colour's (Mars' red ground's) red passed a
+// luminance of GI.Clamp at several times that, so a red feedback loop could climb that far before being stopped.
+float3 ray_clamp(float3 l) {
+    if (!all(isfinite(l))) return float3(0.0, 0.0, 0.0);
+    const float top = max(l.r, max(l.g, l.b));
+    return terrain.w > 0.0 && top > terrain.w ? l * (terrain.w / top) : l;
+}
+
+// The game's fog's transmittance from the camera to a point v away from it (render-offset space, y up; fog_common.hlsli):
+// the game's leaves out the fog within its start (its first fog.z of optical depth: 15 to 30 m of its daytime fog), of
+// which the share fog.w stays (Fog.Near: 0 the game's, 1 the fog from the camera on). 1 without the fog's constants
+// (Fog.Enabled=0).
 float fog_transmittance(float3 v) {
     const float d = length(v);
     const float x = fog.y * v.y;
     const float h = (abs(v.y) > 0.01 && abs(x) > 1e-6) ? (1.0 - exp(-x)) / x : 1.0;
-    return exp2(-max(h * fog.x * d - fog.z, 0.0));
+    const float tau = h * fog.x * d;
+    return exp2(-(max(tau - fog.z, 0.0) + fog.w * min(tau, fog.z)));
 }
 
 float3 view_ray(int2 p) {
@@ -148,8 +169,12 @@ float3 cosine_dir(float3 n, float u1, float u2) {
 // hit reprojected into that frame, where its depth agrees (otherwise the game did not see it there: false). The game's
 // colour is albedo times the irradiance in its units, so the radiance is that colour over pi (the sky's is the ambient
 // over pi): its sun, local lights, ambient (this GI: a bounce more each frame) and glow come with it.
-bool seen_radiance(float3 hp, out float3 L) {
+// OpenRFG64: with the depths' tolerance (`rel` of the distance, at least `least` m) and `edge`: 1 inside the screen, down
+// to 0 at its border over its last 5 % (for a mirror to fade from what the game drew to its own shading there, rather
+// than switch: what it reflected popped in and out as it crossed the screen's edge).
+bool seen_radiance_at(float3 hp, float rel, float least, out float3 L, out float edge) {
     L = 0;
+    edge = 0.0;
     if ((flags & 16) == 0) return false;
     const float4 c = hp.x * reproject[0] + hp.y * reproject[1] + hp.z * reproject[2] + reproject[3];
     if (c.w <= 1e-3) return false;
@@ -161,9 +186,88 @@ bool seen_radiance(float3 hp, out float3 L) {
     const float pd = prev_depth[q] / prev.z;
     if (reversed ? pd <= 0.0 : pd >= 1.0) return false;
     const float pz = prev.y / (pd - prev.x);
-    if (abs(pz - c.w) > max(c.w * 0.02, 0.1)) return false;
-    L = max(radiance[q].rgb, 0.0) / PI;
+    if (abs(pz - c.w) > max(c.w * rel, least)) return false;
+    const float2 border = min(pix, float2(size) - pix);
+    edge = saturate(min(border.x, border.y) / (0.05 * float(size.y)));
+    // OpenRFG64: a pixel not finite (the game's colour around a focus change or a resize) is not seen: taken in, it went
+    // on into the radiance cache, the GI's history and Ray Reconstruction's, tinting the light for good
+    const float3 c3 = radiance[q].rgb;
+    if (!all(isfinite(c3))) return false;
+    L = clamp(c3, 0.0, 1024.0) / PI;
     return true;
+}
+
+bool seen_radiance(float3 hp, out float3 L) {
+    float edge;
+    return seen_radiance_at(hp, 0.02, 0.1, L, edge);
+}
+
+// OpenRFG64: the sky as a mirror shows it along dir (the game's units over pi): the sky the game drew there in the
+// previous frame where dir is on screen and that frame showed sky there (its clouds sharp), faded over the screen's last
+// 10 % into the drawn sky's map (sky_probe.hlsli sky_map, bilinear), both as the game drew them: a mirror shows the sky's
+// own colour, not GI.SkyDrawn's (its ambient's brightness or hue: a window showed a pale lilac sky under a purple one).
+// Without the drawn sky: the GI's (sky_radiance).
+float3 sky_mirror(float3 dir) {
+    const float4 mean = sky_value[kSkyTexels];
+    if (sky_probe.x == 0.0 || dir.y < 0.0 || mean.a == 0.0) return sky_radiance(dir);
+    const float3 mapped = sky_map(dir, mean.rgb);
+    if ((flags & 16) == 0) return mapped;
+    const float3 far = cam_origin.xyz + dir * 1.0e5;
+    const float4 c = far.x * reproject[0] + far.y * reproject[1] + far.z * reproject[2] + reproject[3];
+    if (c.w <= 1e-3) return mapped;
+    const float2 ndc = c.xy / c.w;
+    const float edge = saturate((1.0 - max(abs(ndc.x), abs(ndc.y))) / 0.1);
+    if (edge <= 0.0) return mapped;
+    const uint2 q = min(uint2(float2((ndc.x + 1.0) * 0.5 * size.x, (1.0 - ndc.y) * 0.5 * size.y)), size - 1u);
+    const float pd = prev_depth[q] / prev.z;
+    if (!((flags & 2) != 0 ? pd <= 0.0 : pd >= 1.0)) return mapped;  // a surface there: not the sky
+    const float3 c3 = radiance[q].rgb;
+    if (!all(isfinite(c3))) return mapped;
+    return lerp(mapped, clamp(c3, 0.0, 1024.0) / PI, edge);
+}
+
+// The frame's particles that give light (GI.ScreenLight: the screens' particles; the core's tlas.h ScreenQuads), two a quad: its
+// bitmap's rectangle (u0 v0 u1 v1), then its colour x alpha x GI.ScreenLight and its bitmap's id + 1 (w's bits; 0 none). Their
+// quads are in the TLAS in mask 0x04 alone, non-opaque: no other ray meets them.
+StructuredBuffer<float4> screen_data : register(t8);
+static const uint kMaxScreenCrossings = 32;
+
+// The light of those particles along a ray from o along d, up to tmax (where it hits a surface): each quad it crosses adds
+// what the game draws there, min(its bitmap's colour x the bitmap's alpha x its colour, 1) (the particles' pixel shader,
+// without the sun's and the ambient's share), as radiance (over pi, the core's units; frame_scene.h ScreenQuad). They add up
+// in any order, and stop nothing. The bitmap is read two mips down (the light of a screen's picture, not its pixels).
+float3 screens_along(float3 o, float3 d, float tmax) {
+    if ((flags & 256u) == 0u) return 0.0;
+    RayDesc ray;
+    ray.Origin = o;
+    ray.Direction = d;
+    ray.TMin = 0.0;
+    ray.TMax = tmax;
+    RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x04, ray);
+    float3 L = 0.0;
+    uint crossings = 0;
+    while (q.Proceed()) {
+        if (q.CandidateType() != CANDIDATE_NON_OPAQUE_TRIANGLE) continue;
+        const uint p = q.CandidatePrimitiveIndex();
+        const uint e = p >> 1;
+        // where across the quad: its corners (u, v) 0 (0, 0), 1 (1, 0), 2 (0, 1), 3 (1, 1); triangle 0 is corners 0 1 2,
+        // triangle 1 corners 2 1 3 (the barycentrics weigh the second and the third)
+        const float2 b = q.CandidateTriangleBarycentrics();
+        const float2 uv = (p & 1u) == 0u ? b : float2(b.x + b.y, 1.0 - b.x);
+        const float4 rect = screen_data[e * 2u];
+        const float4 c = screen_data[e * 2u + 1u];
+        const uint tex = asuint(c.w);
+        float4 t = float4(1.0, 1.0, 1.0, 1.0);
+        if (tex != 0u && tex <= kMaterialTextures)
+            t = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, lerp(rect.xy, rect.zw, uv), 2.0);
+        L += min(t.rgb * t.a * c.rgb, 1.0);
+        if (++crossings >= kMaxScreenCrossings) {
+            q.Abort();
+            break;
+        }
+    }
+    return L / PI;
 }
 
 // How much of the light from direction d gets to o: 0 behind anything opaque, the translucent glass's share for each
@@ -193,12 +297,6 @@ bool lit_toward(float3 o, float3 d) {
     return q.CommittedStatus() != COMMITTED_TRIANGLE_HIT;
 }
 
-uint index_at(uint page, uint base, bool short_indices, uint k) {
-    if (!short_indices) return pages[NonUniformResourceIndex(page)].Load(base + k * 4);
-    const uint a = base + k * 2;
-    const uint w = pages[NonUniformResourceIndex(page)].Load(a & ~3u);
-    return (a & 2u) ? (w >> 16) : (w & 0xFFFFu);
-}
 
 // A submesh's geometry table (scene.cpp add_mesh): a header (its texture coordinates' offset from its positions, all bits
 // set without; its mesh's material slot), then per BLAS geometry its first index and its material map entry.
@@ -232,6 +330,7 @@ struct Surface {
     float3 albedo;
     float3 mean;  // the material's mean albedo (its texture's last mip times its colour; the albedo without a texture)
     float glow;
+    bool emit;   // OpenRFG64: an emitter (kMaterialEmitter, the material's x bit 30): glow is the light it gives off
     bool known;  // its material is known (the plugin sent it; not the terrain's, which draws without a material map)
 };
 
@@ -245,6 +344,7 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
     s.albedo = gi.z;
     s.mean = gi.z;
     s.glow = 0.0;
+    s.emit = false;
     s.known = false;
     const uint4 g = instances[instance];
     const uint page = g.x & 0xFFu;
@@ -272,16 +372,24 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
         s.mean = terrain.rgb;
         return s;
     }
-    s.known = true;
+    // OpenRFG64: the terrain's baked colour map (bit 29, kMaterialTerrain): still the terrain (not known: GI.TerrainAlbedo
+    // and the radiance cache's light, as the game draws it), its texture only the detail over that (below)
+    const bool ground = (mat.x & 0x20000000u) != 0u;
+    s.known = !ground;
+    if (ground) {
+        s.albedo = terrain.rgb;
+        s.mean = terrain.rgb;
+    }
     s.glow = f16tof32(mat.w >> 16);
+    s.emit = (mat.x & 0x40000000u) != 0u;
     const uint tex = mat.x & 0xFFFFu;
     if (tex == 0u || tex > kMaterialTextures || head.x == 0xFFFFFFFFu) return s;
     const float2 tiling = float2(f16tof32(mat.y & 0xFFFFu), f16tof32(mat.y >> 16));
     const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));
-    const uint uvBase = g.y + head.x;
-    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * 8)) * tiling;
-    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * 8)) * tiling;
-    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * 8)) * tiling;
+    const uint uvBase = g.y + uv_offset(head.x), uvStride = uv_stride(head.x);
+    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * uvStride)) * tiling;
+    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * uvStride)) * tiling;
+    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * uvStride)) * tiling;
     const float2 uv = t0 + bary.x * (t1 - t0) + bary.y * (t2 - t0);
     uint w, h, levels;
     material_textures[NonUniformResourceIndex(tex - 1u)].GetDimensions(0, w, h, levels);
@@ -291,9 +399,14 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
     lod = clamp(lod, 0.0, float(levels) - 1.0);
     const float4 texel = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, lod);
     const float3 a = texel.rgb * color;
-    if (all(a == a)) s.albedo = saturate(a);
     const float3 meanTexel =
         material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, float(levels) - 1.0).rgb * color;
+    if (ground) {  // the texel over the map's mean: the ground's light and dark patches, roads and tracks, at its own level
+        const float3 detail = clamp(a / max(meanTexel, 0.02), 0.0, 3.0);
+        if (all(detail == detail)) s.albedo = saturate(terrain.rgb * detail);
+        return s;
+    }
+    if (all(a == a)) s.albedo = saturate(a);
     s.mean = all(meanTexel == meanTexel) ? saturate(meanTexel) : s.albedo;
     return s;
 }
@@ -301,16 +414,96 @@ Surface hit_surface(uint instance, uint geometry, uint primitive, float2 bary, f
 // The light a diffuse surface sends back under irradiance `e` (the game's units): the game lights a self-illuminated
 // material toward albedo x 4 instead of its ambient (rfg-standard: lerp(ambient light, 4, Self_Illumination)), here
 // toward it instead of all of its light.
+// OpenRFG64: an emitter (a lamp, a screen: GI.Emissive) gives off its albedo times its glow over pi on top of what it
+// sends back of its light.
+// OpenRFG (VOM): the smooth normal of the surface a pixel shows (`p` from the depth, `n` its flat normal facing the
+// camera), the normal the game shades it with, but its normal maps: the camera's ray to p meets a triangle there, of a
+// mesh with vertex normals (kMeshNormals: the texture coordinates' stream at a 12-byte stride, uv_stride), and they are
+// interpolated over it and turned into the world. False, `ns` the flat normal: nothing met at p, a mesh without them, or
+// one that turns more than about 75 degrees from the flat normal (not this surface's). The GI's rays go round it, so
+// that a low-poly mesh's polygons do not show in the indirect light (each one's rays went round its own flat normal).
+bool smooth_normal_at(float3 p, float3 n, out float3 ns) {
+    ns = n;
+    const float3 v = p - cam_origin.xyz;
+    const float dist = length(v);
+    if (!(dist > 1e-3)) return false;
+    const float tol = max(0.05, 0.01 * dist);
+    RayDesc ray;
+    ray.Origin = cam_origin.xyz;
+    ray.Direction = v / dist;
+    ray.TMin = 0.0;
+    ray.TMax = dist + tol;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(scene, RAY_FLAG_NONE, 0x01, ray);
+    RT_PROCEED(q);
+    if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT || abs(q.CommittedRayT() - dist) > tol) return false;
+    const uint4 g = instances[q.CommittedInstanceID()];
+    const uint page = g.x & 0xFFu;
+    if (page >= 64u) return false;
+    const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
+    if (head.x == 0xFFFFFFFFu || (head.x & 3u) == 0u) return false;
+    const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + q.CommittedGeometryIndex() * 8);
+    const bool short_indices = (g.z & 0x80000000u) != 0;
+    const uint ibase = g.z & 0x7FFFFFFFu;
+    const uint k = geo.x + q.CommittedPrimitiveIndex() * 3;
+    const uint i0 = index_at(page, ibase, short_indices, k), i1 = index_at(page, ibase, short_indices, k + 1),
+               i2 = index_at(page, ibase, short_indices, k + 2);
+    uint c0, c1, c2;
+    if ((head.x & 1u) != 0u) {  // a mesh's own
+        const uint nBase = g.y + uv_offset(head.x) + 8;
+        c0 = pages[NonUniformResourceIndex(page)].Load(nBase + i0 * 12);
+        c1 = pages[NonUniformResourceIndex(page)].Load(nBase + i1 * 12);
+        c2 = pages[NonUniformResourceIndex(page)].Load(nBase + i2 * 12);
+    } else {
+#ifdef RT_POSED_NORMALS
+        // OpenRFG (VOM): a skinned mesh's (bit 1): this instance's, posed this frame (skin.hlsl; gi_trace.hlsl posed_table)
+        if ((flags & 512u) == 0u) return false;
+        const uint at = posed_table.Load(q.CommittedInstanceID() * 4);
+        if (at == 0u) return false;
+        c0 = posed_normals.Load((at - 1u + i0) * 4);
+        c1 = posed_normals.Load((at - 1u + i1) * 4);
+        c2 = posed_normals.Load((at - 1u + i2) * 4);
+#else
+        return false;
+#endif
+    }
+    const float3 n0 = float3(c0 & 0xFFu, (c0 >> 8) & 0xFFu, (c0 >> 16) & 0xFFu) / 127.5 - 1.0;
+    const float3 n1 = float3(c1 & 0xFFu, (c1 >> 8) & 0xFFu, (c1 >> 16) & 0xFFu) / 127.5 - 1.0;
+    const float3 n2 = float3(c2 & 0xFFu, (c2 >> 8) & 0xFFu, (c2 >> 16) & 0xFFu) / 127.5 - 1.0;
+    const float2 bary = q.CommittedTriangleBarycentrics();
+    const float3 nl = n0 + bary.x * (n1 - n0) + bary.y * (n2 - n0);
+    float3 nw = mul((float3x3)q.CommittedObjectToWorld3x4(), nl);
+    const float len = length(nw);
+    if (!(len > 1e-4)) return false;
+    nw /= len;
+    if (dot(nw, n) < 0.0) nw = -nw;  // the side the camera sees (a two-sided surface, the other winding)
+    if (dot(nw, n) < 0.25) return false;
+    ns = nw;
+    return true;
+}
+
 float3 surface_radiance(Surface s, float3 e) {
+    if (s.emit) return s.albedo / PI * (e + s.glow);
     return s.albedo / PI * lerp(e, float3(4.0, 4.0, 4.0), saturate(s.glow));
 }
 
-// The sun's irradiance at a surface point (a shadow ray toward it).
+// The share of the sun the game's cloud shadows leave at p (GI.CloudShadows; frame_scene.h): their texture's alpha laid
+// straight down, shadowing saturate(saturate(alpha + bias) scale) as the game's CLB projector does; 1 without them. For
+// the sunlight the GI's hits, the fog and the glass get: the direct sunlight has them from the game's ClbTexture.
+float cloud_vis(float3 p) {
+    const uint tex = asuint(cloud2.z);
+    if (tex == 0u || tex > kMaterialTextures) return 1.0;
+    const float2 uv = float2(p.x * cloud.x + cloud.z, p.z * cloud.y + cloud.w);
+    const float a = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, 0.0).a;
+    return 1.0 - saturate(saturate(a + cloud2.y) * cloud2.x);
+}
+
+// The sun's irradiance at a surface point (a shadow ray toward it, the clouds' shadow).
 float3 sun_at(float3 hp, float3 nh) {
     if (sun.w == 0.0) return 0.0;
     const float3 to_sun = normalize(sun.xyz);
     const float c = dot(nh, to_sun);
-    return (c > 0.0 && lit_toward(hp, to_sun)) ? sun_color.rgb * c : 0.0;
+    return (c > 0.0 && lit_toward(hp, to_sun)) ? sun_color.rgb * (c * cloud_vis(hp)) : 0.0;
 }
 
 // Frosted glass (RTQ_FROSTED): whether a hit is on a translucent pane (its instance table entry's bits 8-31).
@@ -358,11 +551,16 @@ float3 sky_seen(float3 hp, float3 n) {
 // Known: where the cache has it, the larger of the sun on it (sharp shadows) and the cell's light (its colour over the
 // material's mean albedo: the irradiance the game drew it with, the bounce and the sky as seen there); elsewhere the sun
 // and the sky it sees (sky_seen).
-float3 mirror_shade(Surface s, float3 hp, bool cached, float3 cacheL) {
-    if (!s.known && cached) return cacheL;
+// OpenRFG64: `cached` is the share of the cache's cells it has there (cache_radiance_smooth; 1 or 0 from cache_radiance),
+// and below a half the two shadings blend by it, rather than switch at a cell's edge.
+float3 mirror_shade(Surface s, float3 hp, float cached, float3 cacheL) {
     const float3 direct = sun_at(hp, s.n);
-    const float3 e = s.known && cached ? max(direct, PI * cacheL / max(s.mean, 0.02)) : direct + sky_seen(hp, s.n);
-    return surface_radiance(s, e);
+    // (not known: the cache's light, times the terrain's detail where it has its baked colour map: albedo over mean)
+    const float3 fromCache = s.known ? surface_radiance(s, max(direct, PI * cacheL / max(s.mean, 0.02)))
+                                     : cacheL * (s.albedo / max(s.mean, 0.02));
+    if (cached >= 0.5) return fromCache;
+    const float3 own = surface_radiance(s, direct + sky_seen(hp, s.n));
+    return cached > 0.0 ? lerp(own, fromCache, cached * 2.0) : own;
 }
 
 // The radiance a mirror shows of the surface a ray from `origin` along `dir` hit at `t`: what the game drew there in the
@@ -373,11 +571,17 @@ float3 mirror_radiance(float3 origin, float3 dir, float t, uint instance, uint g
                        float3x4 to_world, float2 cone) {
     if (hit_translucent(instance, geometry))
         return pane_radiance(origin + dir * t, hit_surface(instance, geometry, primitive, bary, to_world, dir, cone.x + cone.y * t), t);
+    // OpenRFG64: what the game drew there within 4 % (its LODs and skinning differ from the rays' meshes: at 2 % the
+    // mirror switched between the two looks from pixel to pixel), faded into the mirror's own shading at the screen's edge
     float3 seen;
-    if (seen_radiance(origin + dir * t, seen)) return seen;
+    float edge;
+    const bool shown = seen_radiance_at(origin + dir * t, 0.04, 0.25, seen, edge);
+    if (shown && edge >= 1.0) return seen;
     const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, cone.x + cone.y * t);
-    const bool cached = cache_radiance(origin + dir * t, s.n, seen);
-    return mirror_shade(s, origin + dir * t + s.n * (0.02 + 0.002 * t), cached, seen);
+    float3 cacheL;
+    const float cached = cache_radiance_smooth(origin + dir * t, s.n, cacheL);
+    const float3 own = mirror_shade(s, origin + dir * t + s.n * (0.02 + 0.002 * t), cached, cacheL);
+    return shown ? lerp(own, seen, edge) : own;
 }
 
 // The footprint of the GI's and the glossy reflections' rays for the texture's level of detail: a wide cone (their lobes
@@ -385,7 +589,11 @@ float3 mirror_radiance(float3 origin, float3 dir, float t, uint instance, uint g
 static const float kDiffuseSpread = 0.15;
 
 // What a clear pane passes where a ray crosses it: lerp(1, colour, alpha) of its material's texel there (1 without one).
-float3 pane_pass(uint instance, uint geometry, uint primitive, float2 bary, float3x4 to_world, float3 dir, float width) {
+// OpenRFG64: `emit`, the light a glow halo (an emitter among the transparent materials, GI.Glow) gives the ray there:
+// its texel's colour times its alpha times its glow, over pi (the game adds it over what is behind); it tints nothing.
+float3 pane_pass(uint instance, uint geometry, uint primitive, float2 bary, float3x4 to_world, float3 dir, float width,
+                 out float3 emit) {
+    emit = 0.0;
     const uint4 g = instances[instance];
     const uint page = g.x & 0xFFu;
     if (page >= 64u) return 1.0;
@@ -410,10 +618,10 @@ float3 pane_pass(uint instance, uint geometry, uint primitive, float2 bary, floa
     n /= area2;
     const float2 tiling = float2(f16tof32(mat.y & 0xFFFFu), f16tof32(mat.y >> 16));
     const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));
-    const uint uvBase = g.y + head.x;
-    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * 8)) * tiling;
-    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * 8)) * tiling;
-    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * 8)) * tiling;
+    const uint uvBase = g.y + uv_offset(head.x), uvStride = uv_stride(head.x);
+    const float2 t0 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i0 * uvStride)) * tiling;
+    const float2 t1 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i1 * uvStride)) * tiling;
+    const float2 t2 = asfloat(pages[NonUniformResourceIndex(page)].Load2(uvBase + i2 * uvStride)) * tiling;
     const float2 uv = t0 + bary.x * (t1 - t0) + bary.y * (t2 - t0);
     uint w, h, levels;
     material_textures[NonUniformResourceIndex(tex - 1u)].GetDimensions(0, w, h, levels);
@@ -424,8 +632,19 @@ float3 pane_pass(uint instance, uint geometry, uint primitive, float2 bary, floa
     const float4 texel = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, uv, lod);
     const float3 c = saturate(texel.rgb * color);
     const float a = saturate(texel.a);
+    if ((mat.x & 0x40000000u) != 0u) {
+        const float3 l = c * a * f16tof32(mat.w >> 16) / PI;
+        emit = all(isfinite(l)) ? l : 0.0;
+        return float3(1.0, 1.0, 1.0);
+    }
     const float3 pass = lerp(float3(1.0, 1.0, 1.0), c, a);
     return all(pass == pass) ? pass : float3(1.0, 1.0, 1.0);
+}
+
+// (the sun's tint through the glass: what it passes alone; a glow halo passes all of it)
+float3 pane_pass(uint instance, uint geometry, uint primitive, float2 bary, float3x4 to_world, float3 dir, float width) {
+    float3 emit;
+    return pane_pass(instance, geometry, primitive, bary, to_world, dir, width, emit);
 }
 
 // counts a pane at distance d along the ray unless one within kPaneThickness of it was (its other face)
@@ -454,6 +673,10 @@ struct Panes {
     float3 c1;
     float3 c2;
     float3 c3;
+    float3 e0;  // OpenRFG64: the light each gives the ray (a glow halo's: pane_pass)
+    float3 e1;
+    float3 e2;
+    float3 e3;
     uint n;
 };
 
@@ -464,6 +687,10 @@ Panes panes_none() {
     p.c1 = p.c0;
     p.c2 = p.c0;
     p.c3 = p.c0;
+    p.e0 = float3(0.0, 0.0, 0.0);
+    p.e1 = p.e0;
+    p.e2 = p.e0;
+    p.e3 = p.e0;
     p.n = 0u;
     return p;
 }
@@ -474,19 +701,23 @@ bool panes_new(Panes p, float d) {
            abs(d - p.t.z) >= kPaneThickness && abs(d - p.t.w) >= kPaneThickness;
 }
 
-void panes_add(inout Panes p, float d, float3 c) {
+void panes_add(inout Panes p, float d, float3 c, float3 e) {
     if (p.n == 0u) {
         p.t.x = d;
         p.c0 = c;
+        p.e0 = e;
     } else if (p.n == 1u) {
         p.t.y = d;
         p.c1 = c;
+        p.e1 = e;
     } else if (p.n == 2u) {
         p.t.z = d;
         p.c2 = c;
+        p.e2 = e;
     } else {
         p.t.w = d;
         p.c3 = c;
+        p.e3 = e;
     }
     ++p.n;
 }
@@ -502,6 +733,20 @@ float3 panes_through(Panes p, float tmax) {
     return c;
 }
 
+// OpenRFG64: the light the glow halos before `tmax` give the ray (as panes_through, those beyond its hit left out).
+// A halo is a sprite far larger than its light, and one on a character (a light on Mason's gear) covered his clothes:
+// rays leaving them crossed it at once, and his clothes flashed its colour. A halo's light fades in over the first
+// kGlowNear metres of the ray.
+static const float kGlowNear = 1.0;
+float3 panes_glow(Panes p, float tmax) {
+    float3 l = float3(0.0, 0.0, 0.0);
+    if (p.n > 0u && p.t.x < tmax) l += p.e0 * saturate(p.t.x / kGlowNear);
+    if (p.n > 1u && p.t.y < tmax) l += p.e1 * saturate(p.t.y / kGlowNear);
+    if (p.n > 2u && p.t.z < tmax) l += p.e2 * saturate(p.t.z / kGlowNear);
+    if (p.n > 3u && p.t.w < tmax) l += p.e3 * saturate(p.t.w / kGlowNear);
+    return l;
+}
+
 // RT_PROCEED (rt_query.hlsli) that also gathers the clear panes the ray passes into `panes` (a Panes from panes_none),
 // with RTQ_TINT; `spread`: the ray's cone, for the texel's level of detail at a pane (spread x its distance).
 #define RT_PROCEED_PANES(q, panes, spread)                                                                        \
@@ -509,16 +754,18 @@ float3 panes_through(Panes p, float tmax) {
         const uint rtq_c = q.CandidateInstanceContributionToHitGroupIndex();                                      \
         const uint rtq_g = q.CandidateGeometryIndex();                                                            \
         if (rtq_g >= 23u || !((rtq_c >> rtq_g) & 1u)) {                                                           \
-            q.CommitNonOpaqueTriangleHit();                                                                       \
+            if (RTQ_SOLID(q)) q.CommitNonOpaqueTriangleHit();                                                     \
         } else if (RTQ_TRANSLUCENT(q, rtq_c, rtq_g)) {                                                            \
             RTQ_TRANSLUCENT_STEP(q)                                                                               \
-        } else if (RTQ_TINT) {                                                                                    \
+        } else {                                                                                                  \
             const float rtq_d = q.CandidateTriangleRayT();                                                        \
-            if (panes_new(panes, rtq_d))                                                                          \
-                panes_add(panes, rtq_d,                                                                           \
-                          pane_pass(q.CandidateInstanceID(), rtq_g, q.CandidatePrimitiveIndex(),                  \
-                                    q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(),             \
-                                    q.WorldRayDirection(), (spread) * rtq_d));                                    \
+            if (panes_new(panes, rtq_d)) {                                                                        \
+                float3 rtq_e;                                                                                     \
+                const float3 rtq_p = pane_pass(q.CandidateInstanceID(), rtq_g, q.CandidatePrimitiveIndex(),       \
+                                               q.CandidateTriangleBarycentrics(), q.CandidateObjectToWorld3x4(),  \
+                                               q.WorldRayDirection(), (spread) * rtq_d, rtq_e);                   \
+                if (RTQ_TINT || any(rtq_e > 0.0)) panes_add(panes, rtq_d, RTQ_TINT ? rtq_p : (float3)1, rtq_e); \
+            }                                                                                                     \
         }                                                                                                         \
     }
 
@@ -530,9 +777,11 @@ float3 shade_hit2(float3 origin, float3 dir, float t, uint instance, uint geomet
     if (hit_translucent(instance, geometry))
         return pane_radiance(origin + dir * t, hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t), t);
     float3 seen;
-    if (seen_radiance(origin + dir * t, seen)) return seen;
+    if (seen_radiance(origin + dir * t, seen))
+        return seen;
     const float3 nh = hit_normal(instance, geometry, primitive, to_world, dir);
-    if (cache_radiance(origin + dir * t, nh, seen)) return seen;
+    if (cache_radiance(origin + dir * t, nh, seen))
+        return seen;
     const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t);
     const float3 hp = origin + dir * t + s.n * (0.02 + 0.002 * t);
     float3 e = sun_at(hp, s.n);
@@ -570,51 +819,85 @@ float shade_bounce_scale(float mean) {
     return gi2.w > mean ? min(gi2.w / max(mean, 1e-3), 32.0) : 1.0;
 }
 
-// The mean albedo's luminance of what a ray hit, as hit_surface gives it (s.mean), without the triangle: its material's
-// texture's last mip times its colour, the terrain's GI.TerrainAlbedo, gi.z without a material or a texture.
-float hit_mean(uint instance, uint geometry) {
-    const float3 lw = float3(0.2126, 0.7152, 0.0722);
-    const uint4 g = instances[instance];
-    const uint page = g.x & 0xFFu;
-    if (page >= 64u) return gi.z;
-    const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
-    const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + geometry * 8);
-    if (head.y >= kMaterialSlots || geo.y >= kMaterialEntries) return gi.z;
-    const uint4 mat = materials[head.y * kMaterialEntries + geo.y];
-    if ((mat.x & 0x80000000u) == 0u) return dot(terrain.rgb, lw);
-    const uint tex = mat.x & 0xFFFFu;
-    if (tex == 0u || tex > kMaterialTextures || head.x == 0xFFFFFFFFu) return gi.z;
-    const float3 color = float3(f16tof32(mat.z & 0xFFFFu), f16tof32(mat.z >> 16), f16tof32(mat.w & 0xFFFFu));
-    uint w, h, levels;
-    material_textures[NonUniformResourceIndex(tex - 1u)].GetDimensions(0, w, h, levels);
-    const float3 m = material_textures[NonUniformResourceIndex(tex - 1u)].SampleLevel(material_sampler, float2(0.5, 0.5),
-                                                                                      float(levels) - 1.0).rgb * color;
-    return all(m == m) ? dot(saturate(m), lw) : gi.z;
+// OpenRFG64: the most of its light a bounce may pass on (the hit's albedo there times the scale, times GI.Bounce): the
+// bounces feed back through the next frames without end (one more a frame: the game's colour and the radiance cache hold
+// the last ones), and the floors above, set by the texture's MEAN, gave a texel brighter than that mean (or a dark
+// texture's glow) a round trip above 1: bright spots growing while watched, up to GI.Clamp. At most kBounceGainMost, the
+// light is under 1% of itself after kMaxBounces of them (0.01^(1/12)): 12 bounces at most in effect.
+// OpenRFG (VOM): per channel, by the albedo's brightest one, not its luminance: a saturated colour's brightest channel
+// passes on its luminance's gain times their ratio (up to 4.7 for a pure red), so its red went round above 1 while its
+// luminance stayed in bounds.
+static const float kMaxBounces = 12.0;
+static const float kBounceGainMost = 0.681;
+float bounce_gain_most(float3 albedo) {
+    const float top = max(albedo.r, max(albedo.g, albedo.b));
+    return kBounceGainMost / max(top * max(gi2.x, 1e-3), 1e-4);
 }
 
-// The scale for a hit the game drew (or the radiance cache holds): its material first (no ray when both floors give it
-// the same, as for a material bright enough), then whether the sun reaches it (without a sun, everything is in shade).
-float bounce_scale(float3 hp, float3 dir, float t, uint instance, uint geometry) {
-    if (gi2.z <= 0.0 && gi2.w <= 0.0) return 1.0;
-    const float mean = hit_mean(instance, geometry);
-    const float sunlit = sun_bounce_scale(mean), shaded = shade_bounce_scale(mean);
-    if (sunlit == shaded) return sunlit;
-    return sun.w != 0.0 && lit_toward(hp - dir * (0.02 + 0.002 * t), normalize(sun.xyz)) ? sunlit : shaded;
+// OpenRFG (VOM): what the game draws is not always the albedo the core has for it: the terrain has one for the whole
+// world (GI.TerrainAlbedo: the ground at Parker's safehouse draws about 1.4 times it, the GI census's lit colour over the
+// sun), a material its diffuse map (the game's shaders add detail maps and blends). A round trip through the drawn colour
+// passes on its true albedo times the scale: capped as if that albedo might be this many times the core's, each
+// channel's round trip stays below 1 up to that far off over kBounceGainMost (the terrain's: 2.2 times; the ground and a
+// canopy over it glowed ever redder at 0.97-1.02 without it). (2 for the terrain darkened an overhang's deepest shade by
+// a third.)
+static const float kAlbedoDoubtTerrain = 1.5;
+static const float kAlbedoDoubtMaterial = 1.25;
+
+// The light leaving a hit the game drew (`seen`: its drawn colour's radiance in the previous frame, or the radiance
+// cache's; `hp`: the hit, just off its surface): all of it at the shade floor's scale (GI.ShadeBounceAlbedo), capped
+// with the albedo's doubt (it is fed back: it holds the GI's own light of the frames before); and for a sunlit hit, the
+// sun's own light there (sun_at: a shadow ray and the clouds, nothing fed back) taken up to the sun floor's
+// (GI.SunBounceAlbedo) at the core's albedo's brightness, in the hue the game drew the hit in (the core's can be off in
+// it: the terrain's single albedo is redder than some maps' ground; a sunlit hit's drawn colour is mostly the sun on its
+// own albedo). An overhang's floor keeps the whole bounce of the sunlit ground beside it; the light that goes round and
+// round passes on less than it got.
+float3 bounced_light(float3 seen, float3 hp, Surface s) {
+    const float3 lw = float3(0.2126, 0.7152, 0.0722);
+    const float mean = dot(s.mean, lw);
+    const float doubt = s.known ? kAlbedoDoubtMaterial : kAlbedoDoubtTerrain;
+    const float shaded = min(shade_bounce_scale(mean), bounce_gain_most(s.albedo * doubt));
+    float3 l = seen * shaded;
+    const float sunlit = min(sun_bounce_scale(mean), bounce_gain_most(s.albedo));
+    if (sunlit > shaded && sun.w != 0.0) {
+        const float y = dot(seen, lw);
+        const float3 hue = y > 1e-6 ? seen / y : s.albedo / max(dot(s.albedo, lw), 1e-6);
+        l += hue * (dot(s.albedo, lw) * (sunlit - shaded) / PI * dot(sun_at(hp, s.n), lw));
+    }
+    return l;
+}
+
+// OpenRFG64: the reflections' lobe exponent of the material a ray hit (its Specular_Power x Reflections.GlossScale,
+// scene.cpp pack_material), `fallback` (Reflections.Gloss) where it has none: no material, not known, the terrain.
+float material_gloss(uint instance, uint geometry, float fallback) {
+    const uint4 g = instances[instance];
+    const uint page = g.x & 0xFFu;
+    if (page >= 64u) return fallback;
+    const uint2 head = pages[NonUniformResourceIndex(page)].Load2(g.w);
+    const uint2 geo = pages[NonUniformResourceIndex(page)].Load2(g.w + 8 + geometry * 8);
+    if (head.y >= kMaterialSlots || geo.y >= kMaterialEntries) return fallback;
+    const uint x = materials[head.y * kMaterialEntries + geo.y].x;
+    const uint code = (x >> 16) & 0xFFu;
+    if ((x & 0x80000000u) == 0u || (x & 0x20000000u) != 0u || code == 0u) return fallback;
+    return exp2(float(code) / 16.0);
 }
 
 float3 shade_hit(float3 origin, float3 dir, float t, uint instance, uint geometry, uint primitive, float2 bary, float3x4 to_world,
                  uint seed) {
     if (hit_translucent(instance, geometry))
         return pane_radiance(origin + dir * t, hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t), t);
+    // (OpenRFG64: its albedo first, for the bounce's cap)
+    const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t);
     float3 seen;
-    if (seen_radiance(origin + dir * t, seen)) return seen * bounce_scale(origin + dir * t, dir, t, instance, geometry);
+    const float3 hp = origin + dir * t + s.n * (0.02 + 0.002 * t);
+    if (seen_radiance(origin + dir * t, seen))
+        return bounced_light(seen, hp, s);
     const float3 nh = hit_normal(instance, geometry, primitive, to_world, dir);
     if (cache_radiance(origin + dir * t, nh, seen))  // seen before, out of view now
-        return seen * bounce_scale(origin + dir * t, dir, t, instance, geometry);
-    const Surface s = hit_surface(instance, geometry, primitive, bary, to_world, dir, kDiffuseSpread * t);
-    const float3 hp = origin + dir * t + s.n * (0.02 + 0.002 * t);
+        return bounced_light(seen, hp, s);
     const float mean = dot(s.mean, float3(0.2126, 0.7152, 0.0722));
-    float3 e = sun_at(hp, s.n) * sun_bounce_scale(mean);  // the sun's light (0 in shade), then the rest of it in shade's
+    const float most = bounce_gain_most(s.albedo);
+    float3 e = sun_at(hp, s.n) * min(sun_bounce_scale(mean), most);  // the sun's light (0 in shade), then the rest of it in shade's
     float3 rest;
     const uint s1 = hash(seed), s2 = hash(s1 + 0x9E3779B9u);
     const float3 d = cosine_dir(s.n, unit(s1), unit(s2));
@@ -632,5 +915,5 @@ float3 shade_hit(float3 origin, float3 dir, float t, uint instance, uint geometr
         rest = PI * shade_hit2(hp, d, q.CommittedRayT(), q.CommittedInstanceID(), q.CommittedGeometryIndex(),
                                q.CommittedPrimitiveIndex(), q.CommittedTriangleBarycentrics(), q.CommittedObjectToWorld3x4(),
                                hash(s2 ^ 0x27D4EB2Fu));
-    return surface_radiance(s, e + rest * shade_bounce_scale(mean));
+    return surface_radiance(s, e + rest * min(shade_bounce_scale(mean), most));
 }

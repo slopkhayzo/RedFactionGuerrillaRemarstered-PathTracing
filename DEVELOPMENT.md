@@ -175,7 +175,8 @@ test scripts configure runs that way; `-Set 'Section.Key=Value;...'`).
 | `Telemetry.DumpShaders` | 0 | save the bytecode of every shader KAIKO's layer loads by name (packed into `rfg.exe`; the terrain's among them) into the run folder's `shaders\`, for `fxc /dumpbin` |
 | `Test.AutoLoadSave` | 0 | main menu, Load Game, the most recent save, without input |
 | `Test.BlockSaveWrites`, `GodMode`, `IgnoreFocus` | 0 | unattended-run safety |
-| `Test.ExitAfterGameplaySeconds`, `ExitAfterMainMenuSeconds`, `ExitAfterSeconds` | 0 | timed exits and the watchdog |
+| `Test.ExitAfterGameplaySeconds`, `ExitAfterMainMenuSeconds`, `ExitAfterSeconds` | 0 | timed exits (the process ended where it is) and the watchdog |
+| `Test.QuitAfterGameplaySeconds` | 0 | a timed quit, as from the game's menu: its own shutdown, exit() and the libraries' unloading included |
 | `Test.ShotsAt` | | screenshots at these gameplay seconds |
 | `Test.KillHostAtSeconds` | 0 | ends the host as a crash would (tests the fallback) |
 | `Test.MissEvery` | 0 | every Nth frame's core result left unused, as if the core had not got to it. Tests the misses (1-5 % of frames in play, more while an area streams in): the cascades stay without casters while the core answered within the last 4 frames, and a missed frame gets the core's previous result, so no frame goes without the sun's shadow or switches to the game's |

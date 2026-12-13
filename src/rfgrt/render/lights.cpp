@@ -14,7 +14,9 @@
 #include "core/session.h"
 #include "frame_scene.h"
 #include "game/rfg.h"
+#include "hooks/binding.h"
 #include "hooks/hooks.h"
+#include "mirror/traced_lights.h"
 #include "patch/light_pass.h"
 #include "render/gi.h"
 #include "rfgrt_ipc.h"
@@ -47,6 +49,12 @@ thread_local bool t_in_passes = false;    // inside render_lighting_passes
 // is empty at its start): the next frame's collect reads these, each under SEH (one may be gone by then).
 uint8_t* g_seen[kMaxCandidates] = {};
 uint32_t g_seen_count = 0;
+
+// Lights.PathTraced in a game that does not hand its lights over itself (rfg.exe, OpenRFG64; VOM's own
+// render_lighting_passes does, through rfgrt_scene_lights): the lighting passes' hook does it, as VOM does
+// (mirror/traced_lights.h). Render thread only.
+bool g_hand_over = false;
+uint64_t g_ho_calls = 0, g_ho_with = 0, g_ho_taken = 0, g_ho_most = 0, g_ho_visible = 0, g_ho_crowded = 0;
 
 std::atomic<uint64_t> g_patched{0}, g_reads_shadow{0}, g_unsupported{0};
 std::atomic<uint64_t> g_bound_mask{0}, g_bound_white{0};
@@ -95,6 +103,136 @@ bool read_entry(uint8_t** data, int i, uint8_t** out) {
     }
 }
 
+// One visible light as its pass would light the frame (rl_light::fillLightingFragmentShaderData: the colour as it is,
+// the attenuation linear from start to end, a spot's cone from createHotSpotInfo), in world space; its squared
+// distance to `camera`, as sort_lights_by_distance takes it. False for what is not a point or spot light or cannot be
+// read.
+bool read_traced(uint8_t* light, const float camera[3], rfgrt_scene_light* out, float* distance2) {
+    __try {
+        const int type = *reinterpret_cast<const int*>(light + rfg::off::Light_type);
+        if (type != 1 && type != 2) return false;  // point and spot lights (0: directional)
+        const float* c = reinterpret_cast<const float*>(light + rfg::off::Light_color);
+        if (!(c[0] > 0.0f || c[1] > 0.0f || c[2] > 0.0f)) return false;
+        const float end = *reinterpret_cast<const float*>(light + rfg::off::Light_attenuationEnd);
+        if (!(end > 0.05f && end < 5000.0f)) return false;
+        const float* m = reinterpret_cast<const float*>(light + rfg::off::Light_worldMatrix);  // matrix43: rows, then position
+        float d2 = 0.0f;
+        for (int k = 0; k < 3; ++k) {
+            out->position[k] = m[9 + k];
+            out->color[k] = c[k];
+            out->direction[k] = type == 2 ? m[6 + k] : 0.0f;  // a spot's fvec
+            d2 += (m[9 + k] - camera[k]) * (m[9 + k] - camera[k]);
+        }
+        if (!std::isfinite(d2)) return false;
+        out->range = end;
+        out->range_start = *reinterpret_cast<const float*>(light + rfg::off::Light_attenuationStart);
+        out->cos_hotspot = out->cos_falloff = -2.0f;
+        if (type == 2) {
+            // Magic number: 1e-5 keeps the falloff's cosine below the hot spot's (createHotSpotInfo).
+            const float cos_hotspot = std::cos(*reinterpret_cast<const float*>(light + rfg::off::Light_hotspotSize));
+            float cos_falloff = std::cos(*reinterpret_cast<const float*>(light + rfg::off::Light_hotspotFalloffSize));
+            if (cos_hotspot <= cos_falloff) cos_falloff = cos_hotspot - 1e-05f;
+            out->cos_hotspot = cos_hotspot;
+            out->cos_falloff = cos_falloff;
+        }
+        // Magic number: a 10 cm source (soft shadows), as VOM hands its lights over.
+        out->source_radius = 0.1f;
+        out->fixture = g_fixture;
+        out->type = uint32_t(type);
+        *distance2 = d2;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++g_faults;
+        return false;
+    }
+}
+
+// The camera's position (its world matrix's), or false when it cannot be read
+bool read_position(uint8_t* entity, float out[3]) {
+    __try {
+        const float* m = reinterpret_cast<const float*>(entity + rfg::off::Entity_worldMatrix);
+        for (int k = 0; k < 3; ++k) out[k] = m[9 + k];
+        return std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++g_faults;
+        return false;
+    }
+}
+
+// The list's first `count` entries set to `entries` and its count to `count`
+bool set_list(uint8_t* list, uint8_t* const* entries, int count) {
+    __try {
+        uint8_t** data = rfg::field<uint8_t**>(list, rfg::off::LightList_data);
+        for (int i = 0; i < count; ++i) data[i] = entries[i];
+        rfg::field<int>(list, rfg::off::LightList_count) = count;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ++g_faults;
+        return false;
+    }
+}
+
+// Lights.PathTraced where the game does not hand its lights over (g_hand_over): as VOM's render_lighting_passes does,
+// the nearest kMaxTracedLights visible point and spot lights (the main light aside) go to the path tracer
+// (traced_lights::add) and the passes are drawn without them: the list keeps the rest for the call. Returns the list's
+// count as it was, its entries in `saved` to put back after the passes; -1 when the list was left as it is.
+int hand_over(uint8_t* scene_renderer, uint8_t* camera, uint8_t* main_light, uint8_t** saved) {
+    ++g_ho_calls;
+    uint8_t* list = scene_renderer + rfg::off::SceneRenderer_visibleLights;
+    float cam[3];
+    if (!camera || !read_position(camera, cam)) return -1;
+    const int count = rfg::field<int>(list, rfg::off::LightList_count);
+    uint8_t** data = rfg::field<uint8_t**>(list, rfg::off::LightList_data);
+    if (!data || count <= 0) {
+        traced_lights::add(nullptr, 0);
+        return -1;
+    }
+    if (count > int(kMaxCandidates)) {  // more than can be put back: the passes draw them all
+        ++g_ho_crowded;
+        return -1;
+    }
+    struct Pick {
+        float distance2;
+        int index;
+        rfgrt_scene_light light;
+    };
+    static Pick picks[kMaxCandidates];
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+        uint8_t* light = nullptr;
+        if (!read_entry(data, i, &light)) return -1;
+        saved[i] = light;
+        if (!light || light == main_light) continue;
+        if (read_traced(light, cam, &picks[n].light, &picks[n].distance2)) picks[n++].index = i;
+    }
+    g_ho_visible += uint64_t(count);
+    const int take = std::min<int>(n, int(rfgrt_frame::kMaxTracedLights));
+    std::partial_sort(picks, picks + take, picks + n, [](const Pick& a, const Pick& b) { return a.distance2 < b.distance2; });
+    rfgrt_scene_light traced[rfgrt_frame::kMaxTracedLights];
+    bool taken[kMaxCandidates] = {};
+    for (int t = 0; t < take; ++t) {
+        traced[t] = picks[t].light;
+        taken[picks[t].index] = true;
+    }
+    if (!take) {
+        traced_lights::add(nullptr, 0);
+        return -1;
+    }
+    uint8_t* rest[kMaxCandidates];
+    int r = 0;
+    for (int i = 0; i < count; ++i)
+        if (!taken[i]) rest[r++] = saved[i];
+    if (!set_list(list, rest, r)) {  // the passes as they were, and nothing handed over: no light twice
+        set_list(list, saved, count);
+        return -1;
+    }
+    traced_lights::add(traced, uint32_t(take));
+    ++g_ho_with;
+    g_ho_taken += uint64_t(take);
+    g_ho_most = uint64_t(take) > g_ho_most ? uint64_t(take) : g_ho_most;
+    return count;
+}
+
 ID3D11DeviceContext* context_of(uint8_t* renderer) {
     uint8_t* writer = renderer ? rfg::field<uint8_t*>(renderer, rfg::off::Renderer_commandWriter) : nullptr;
     void* inner = writer ? *reinterpret_cast<void**>(writer) : nullptr;
@@ -136,7 +274,14 @@ void __fastcall d_lighting(RFG_THIS(void*, self), uint8_t* renderer, void* a1, v
         g_visible_sum += uint64_t(count > 0 ? count : 0);
         if (uint64_t(count) > g_visible_max && count > 0) g_visible_max = uint64_t(count);
     }
+    // Lights.PathTraced (a1 the camera, a2 the main light): the passes drawn without the lights handed over, the list
+    // put back as it was afterwards
+    uint8_t* saved[kMaxCandidates];
+    const int saved_count = g_hand_over && traced_lights::enabled()
+                                ? hand_over(static_cast<uint8_t*>(self), static_cast<uint8_t*>(a1), static_cast<uint8_t*>(a2), saved)
+                                : -1;
     o_lighting(self, renderer, a1, a2, a3, a4, a5, a6);
+    if (saved_count >= 0) set_list(static_cast<uint8_t*>(self) + rfg::off::SceneRenderer_visibleLights, saved, saved_count);
     const bool overrode = t_in_passes && g_core_ok;
     t_in_passes = false;
     t_light = nullptr;
@@ -163,14 +308,28 @@ void on_core_stop() {
 }
 
 bool install(const Config& cfg) {
-    g_on = cfg.lights_enabled && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
+    // OpenRFG (VOM): not with Lights.PathTraced: no light passes left to shadow (mirror/traced_lights.h)
+    g_on = cfg.lights_enabled && !cfg.lights_path_traced && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
     g_fixture = float(cfg.lights_fixture);
     // the lighting passes' hook also gives GI the lit colour (render/gi.h)
     const bool gi_rays = cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_enabled && cfg.host_mode == rfgrt_ipc::kModeSunShadows;
+    // Lights.PathTraced where the game does not hand its lights over itself (a game bound to the plugin, VOM, does: its
+    // render_lighting_passes calls rfgrt_scene_lights); its light's fields found (a name missing in OpenRFG64's PDB is 0)
+    const bool names = rfg::off::Light_attenuationStart && rfg::off::Light_hotspotSize && rfg::off::Light_hotspotFalloffSize;
+    g_hand_over = cfg.lights_path_traced && gi_rays && !hooks::bound() && names;
+    if (cfg.lights_path_traced && gi_rays && !hooks::bound() && !names)
+        LOG("lights (Lights.PathTraced): off: the game's light fields not found (its passes drawn as they are)");
     bool ok = true;
     if (g_on || gi_rays)
         ok &= hooks::create_this(rfg::rva::rl_scene_renderer__render_lighting_passes, &d_lighting, &o_lighting,
                                  "rl_scene_renderer::render_lighting_passes");
+    g_hand_over = g_hand_over && ok;
+    if (g_hand_over) {
+        session::add_flush_handler(&report_hand_over);
+        LOG("lights (Lights.PathTraced): the visible point and spot lights handed over from the game's lighting passes "
+            "(the nearest %u, the main light aside), their passes not drawn",
+            rfgrt_frame::kMaxTracedLights);
+    }
     if (!g_on) return ok;
     session::add_flush_handler(&report);
     ok &= hooks::create_this(rfg::rva::rl_renderer__set_light, &d_set_light, &o_set_light, "rl_renderer::set_light");
@@ -294,6 +453,17 @@ bool patch_pixel_shader(const void* code, size_t size, std::vector<uint8_t>* out
             return false;
         default: return false;
     }
+}
+
+void report_hand_over(bool) {
+    if (!g_hand_over) return;
+    LOG("lights (Lights.PathTraced): the lighting passes ran %llu times with the path tracer on, %llu of them with lights "
+        "handed over: %.1f visible lights a call, %.1f handed over a call with any (%llu at most); %llu calls with more "
+        "visible lights than %u left as they were; %llu unreadable",
+        static_cast<unsigned long long>(g_ho_calls), static_cast<unsigned long long>(g_ho_with),
+        g_ho_calls ? double(g_ho_visible) / double(g_ho_calls) : 0.0, g_ho_with ? double(g_ho_taken) / double(g_ho_with) : 0.0,
+        static_cast<unsigned long long>(g_ho_most), static_cast<unsigned long long>(g_ho_crowded), kMaxCandidates,
+        static_cast<unsigned long long>(g_faults));
 }
 
 void report(bool) {

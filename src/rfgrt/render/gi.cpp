@@ -15,10 +15,12 @@
 #include "hooks/hooks.h"
 #include "patch/ambient.h"
 #include "patch/eye_adaption.h"
+#include "patch/filmic.h"
 #include "patch/fog.h"
 #include "patch/glass.h"
 #include "patch/shadow_floor.h"
 #include "patch/sun_tint.h"
+#include "patch/rim_light.h"
 #include "patch/spec_occlusion.h"
 #include "render/seam.h"
 #include "rt/link.h"
@@ -51,14 +53,25 @@ std::atomic<uint32_t> g_floor_patched{0}, g_floor_unsupported{0}, g_sun_patched{
 bool g_glass = false;
 std::atomic<ID3D11ShaderResourceView*> g_bind_glass{nullptr};
 std::atomic<ID3D11ShaderResourceView*> g_bind_glass_refl{nullptr};  // what the clear glass reflects (t19)
+std::atomic<ID3D11ShaderResourceView*> g_bind_glass_fog{nullptr};   // the fog in front of the glass (t21; null: the game's)
+std::atomic<uint32_t> g_glass_fog_patched{0}, g_glass_fog_unsupported{0};  // its shaders with the core's fog at the glass
+bool g_glass_fog = false;  // Fog.Glass (with the glass's light and the volumetric fog)
+float g_glass_opacity = 1.0f;  // Reflections.GlassOpacity (with the clear glass's reflections; patch/glass.h)
 std::atomic<ID3D11ShaderResourceView*> g_bind_tint{nullptr};  // the sun through clear glass (t20; null: read as 0, the game's sun)
 bool g_tint = false;  // GI.WindowTint
+// OpenRFG64 GI.GlassTint: what is seen through clear glass (the core's view_tint), multiplied into the lit scene at on_lit
+std::atomic<ID3D11ShaderResourceView*> g_bind_view_tint{nullptr};
+uint64_t g_view_tinted = 0, g_view_tint_size_differs = 0;
 std::atomic<uint32_t> g_tint_patched{0}, g_tint_unsupported{0};
 bool g_glass_refl_shown = true;  // Test.GlassReflectionsAt toggles it
 size_t g_glass_refl_next = 0;    // the next of its seconds
 std::atomic<uint32_t> g_glass_patched{0}, g_glass_unsupported{0};
 // The sky's reflection scaled by the traced light where the reflections' patch could not go (patch/spec_occlusion.h)
 std::atomic<uint32_t> g_specocc_patched{0}, g_specocc_unsupported{0};
+// The characters' cloth's rim light scaled where the path tracer lights them (GI.RimLight, patch/rim_light.h)
+bool g_rim = false;
+float g_rim_scale = 0.0f;
+std::atomic<uint32_t> g_rim_patched{0}, g_rim_unsupported{0};
 // The volumetric fog (Fog.Enabled): the core's at t18 from the frame's first lit pass (armed at render()'s start) to the
 // end of its lighting passes, where it is blended over the scene (patch/fog.h)
 bool g_fog = false;
@@ -67,6 +80,8 @@ std::atomic<bool> g_fog_armed{false};
 std::atomic<uint32_t> g_fog_patched{0}, g_fog_lit{0}, g_fog_unsupported{0};
 bool g_eye = false;  // Tonemap.EyeAdaptationDark set (0 or more)
 std::atomic<uint32_t> g_eye_patched{0}, g_eye_mads{0}, g_eye_unsupported{0};
+bool g_filmic = false;  // OpenRFG64: Tonemap.Filmic above 0
+std::atomic<uint32_t> g_filmic_patched{0}, g_filmic_unsupported{0};
 std::atomic<uint64_t> g_fog_bound{0};  // lit passes that got the core's fog at t18
 uint64_t g_fog_blended = 0, g_fog_size_differs = 0, g_fog_unarmed = 0;
 
@@ -154,6 +169,10 @@ void __fastcall d_set_shadow_states(RFG_THIS(void*, self), void* params, uint8_t
         ctx->PSSetShaderResources(glass::kGlassSlot, 1, &gl);
     if (ID3D11ShaderResourceView* gr = g_glass ? g_bind_glass_refl.load(std::memory_order_acquire) : nullptr)
         ctx->PSSetShaderResources(glass::kGlassReflSlot, 1, &gr);
+    if (g_glass_fog) {  // (null where the core has no fog: read as 0, the game's fog on the glass)
+        ID3D11ShaderResourceView* gf = g_bind_glass_fog.load(std::memory_order_acquire);
+        ctx->PSSetShaderResources(glass::kGlassFogSlot, 1, &gf);
+    }
     if (g_tint) {  // (null where the core has none: read as 0, the game's sun)
         ID3D11ShaderResourceView* st = g_bind_tint.load(std::memory_order_acquire);
         ctx->PSSetShaderResources(sun_tint::kSunTintSlot, 1, &st);
@@ -170,6 +189,14 @@ void __fastcall d_set_shadow_states(RFG_THIS(void*, self), void* params, uint8_t
 
 bool enabled() { return g_on; }
 
+bool sky_hazed() {
+    static uint64_t last = 0;
+    const uint64_t now = g_fog_bound.load();
+    const bool bound = now != last;
+    last = now;
+    return bound && g_fog && g_cfg.fog_sky_haze;
+}
+
 bool install(const Config& cfg) {
     g_cfg = cfg;
     // path tracing's alone: with Host.Enabled=0 (STANDARD, the display menu's RENDERER row) the game as it ships
@@ -178,8 +205,13 @@ bool install(const Config& cfg) {
     g_floor = cfg.gi_enabled && cfg.host_enabled && cfg.host_mode == 3 && cfg.shadow_specular >= 0.0 && cfg.shadow_specular < 0.05;
     g_glass = cfg.gi_enabled && cfg.gi_glass && cfg.host_enabled && cfg.host_mode == 3;
     g_fog = cfg.gi_enabled && cfg.fog_enabled && cfg.gi_debug == 0 && cfg.host_enabled && cfg.host_mode == 3;
+    g_glass_fog = g_glass && g_fog && cfg.fog_glass;
+    g_glass_opacity = cfg.refl_enabled && cfg.refl_glass ? float(cfg.refl_glass_opacity) : 1.0f;
     g_tint = cfg.gi_enabled && cfg.gi_window_tint && cfg.gi_debug == 0 && cfg.host_enabled && cfg.host_mode == 3;
+    g_rim_scale = float(cfg.gi_rim_light < 0.0 ? 0.0 : cfg.gi_rim_light > 1.0 ? 1.0 : cfg.gi_rim_light);
+    g_rim = cfg.gi_enabled && cfg.gi_debug == 0 && cfg.host_enabled && cfg.host_mode == 3 && g_rim_scale < 1.0f;
     g_eye = cfg.tonemap_eye_adaptation_dark >= 0.0 && cfg.host_enabled;
+    g_filmic = cfg.tonemap_filmic > 0.0 && cfg.host_enabled;
     if (!g_on && !lights::enabled()) return true;  // the hook below serves both (lights::install comes first)
     if (g_on) session::add_flush_handler(&report);
     const bool ok = hooks::create_this(rfg::rva::rl_scene_renderer__set_shadow_states, &d_set_shadow_states, &o_set_shadow_states,
@@ -189,7 +221,8 @@ bool install(const Config& cfg) {
 }
 
 void on_core_stop() {
-    for (std::atomic<ID3D11ShaderResourceView*>* b : {&g_bind, &g_bind_refl, &g_bind_glass, &g_bind_glass_refl, &g_bind_tint, &g_bind_fog})
+    for (std::atomic<ID3D11ShaderResourceView*>* b :
+         {&g_bind, &g_bind_refl, &g_bind_glass, &g_bind_glass_refl, &g_bind_glass_fog, &g_bind_tint, &g_bind_fog})
         b->store(nullptr, std::memory_order_release);
     g_fog_armed.store(false, std::memory_order_release);
 }
@@ -203,9 +236,12 @@ void on_render(uint8_t* renderer, uint8_t* scene) {
 void on_seam(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint32_t width, uint32_t height, ID3D11ShaderResourceView* core_irradiance,
              ID3D11ShaderResourceView* core_reflection, ID3D11ShaderResourceView* core_glass,
              ID3D11ShaderResourceView* core_glass_refl, ID3D11ShaderResourceView* core_fog,
-             ID3D11ShaderResourceView* core_sun_tint) {
+             ID3D11ShaderResourceView* core_sun_tint, ID3D11ShaderResourceView* core_glass_fog,
+             ID3D11ShaderResourceView* core_view_tint) {
     if (!g_on || !dev || !ctx || !width || !height) return;
     ++g_seams;
+    // OpenRFG64: the glass's tint for this frame's on_lit (with the core's light only; GI.Debug's fills: none)
+    g_bind_view_tint.store(g_glass && core_irradiance && g_cfg.gi_debug == 0 ? core_view_tint : nullptr, std::memory_order_release);
     // The next frame's lit passes get the fog at t18 (armed here, after this frame's recording ended, and at render()'s
     // start, whichever the scene thread's next recording follows; disarmed at the end of its lighting passes). The
     // core's fog only with its irradiance (the patched shaders leave the game's fog out only where it is there).
@@ -227,9 +263,14 @@ void on_seam(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint32_t width, uint32
             ID3D11ShaderResourceView* gr = g_glass_refl_shown ? core_glass_refl : nullptr;  // (null: reads 0)
             g_bind_glass_refl.store(gr, std::memory_order_release);
             ctx->PSSetShaderResources(glass::kGlassReflSlot, 1, &gr);
+            // the fog in front of it (null without the core's fog: reads 0, the game's fog on the glass)
+            ID3D11ShaderResourceView* gf = g_glass_fog ? core_glass_fog : nullptr;
+            g_bind_glass_fog.store(gf, std::memory_order_release);
+            ctx->PSSetShaderResources(glass::kGlassFogSlot, 1, &gf);
         } else {
             g_bind_glass.store(nullptr, std::memory_order_release);
             g_bind_glass_refl.store(nullptr, std::memory_order_release);
+            g_bind_glass_fog.store(nullptr, std::memory_order_release);
         }
         ++g_core_frames;
         return;
@@ -275,6 +316,9 @@ void on_seam(ID3D11Device* dev, ID3D11DeviceContext* ctx, uint32_t width, uint32
         ID3D11ShaderResourceView* none = g_cfg.gi_debug == 0 ? g_tex.srv : nullptr;  // (the debug fills are not alpha 0)
         g_bind_glass_refl.store(none, std::memory_order_release);
         ctx->PSSetShaderResources(glass::kGlassReflSlot, 1, &none);
+        ID3D11ShaderResourceView* nofog = nullptr;  // (the game's fog on the glass)
+        g_bind_glass_fog.store(nullptr, std::memory_order_release);
+        ctx->PSSetShaderResources(glass::kGlassFogSlot, 1, &nofog);
     }
 }
 
@@ -286,7 +330,8 @@ void on_lit(uint8_t* scene_renderer, uint8_t* renderer) {
     void* inner = writer ? *reinterpret_cast<void**>(writer) : nullptr;
     auto* ctx = inner ? *reinterpret_cast<ID3D11DeviceContext**>(inner) : nullptr;
     if (!ctx) return;
-    // the fog's texture leaves t18 now: what is drawn after (the transparents) keeps the game's fog
+    // the fog's texture leaves t18 now: what is drawn after (the transparents) keeps the game's fog (the plain glass reads
+    // the core's at the glass at t21 instead: patch/glass.h)
     const bool fog = g_fog && main_scene(scene_renderer) && g_fog_armed.exchange(false, std::memory_order_acq_rel);
     if (g_fog && !fog) ++g_fog_unarmed;
     if (fog) {
@@ -304,6 +349,29 @@ void on_lit(uint8_t* scene_renderer, uint8_t* renderer) {
         // the lit colour for the rays' hits first: without the fog (the patched shaders left the game's out where the
         // core's is)
         if (link.capture_radiance(ctx, tex, seam::frame_rendering())) ++g_captured;
+        // OpenRFG64: what is seen through clear glass takes its colour (GI.GlassTint), after that copy (the rays never see
+        // it: no feedback into the GI and the reflections) and before the fog (the fog in front of the glass untinted).
+        // Taken once: a second on_lit in the frame must not multiply again.
+        ID3D11ShaderResourceView* vt =
+            main_scene(scene_renderer) ? g_bind_view_tint.exchange(nullptr, std::memory_order_acq_rel) : nullptr;
+        if (vt) {
+            D3D11_TEXTURE2D_DESC td{}, vd{};
+            tex->GetDesc(&td);
+            ID3D11Resource* vr = nullptr;
+            vt->GetResource(&vr);
+            ID3D11Texture2D* vtex = nullptr;
+            if (vr && SUCCEEDED(vr->QueryInterface(IID_PPV_ARGS(&vtex)))) {
+                vtex->GetDesc(&vd);
+                vtex->Release();
+            }
+            if (vr) vr->Release();
+            if (vd.Width == td.Width && vd.Height == td.Height) {
+                if (seam::composite_tint(ctx, rtv, td.Width, td.Height, vt)) ++g_view_tinted;
+            } else if (g_view_tint_size_differs++ < 4) {
+                LOG("gi: the glass's tint (%ux%u) is not the lit scene's size (%ux%u): not applied", vd.Width, vd.Height, td.Width,
+                    td.Height);
+            }
+        }
         ID3D11ShaderResourceView* f = fog ? g_bind_fog.load(std::memory_order_acquire) : nullptr;
         if (f) {
             D3D11_TEXTURE2D_DESC td{}, fd{};
@@ -352,6 +420,20 @@ bool patch_fog(const void* code, size_t size, std::vector<uint8_t>* out) {
 }
 
 bool patch_tonemap(const void* code, size_t size, std::vector<uint8_t>* out) {
+    // OpenRFG64: the filmic curve on rl_hdr's final composites (Tonemap.Filmic); the eye's adaptation is other shaders
+    if (g_filmic) {
+        std::vector<uint8_t> patched;
+        filmic::Report fr;
+        const filmic::Result f = filmic::patch(code, size, float(g_cfg.tonemap_filmic), float(g_cfg.tonemap_filmic_exposure),
+                                               &patched, &fr);
+        if (f == filmic::Result::Patched) {
+            ++g_filmic_patched;
+            *out = std::move(patched);
+            return true;
+        }
+        if (f == filmic::Result::Unsupported && g_filmic_unsupported.fetch_add(1) < 4)
+            LOG("gi: a shader's tone curve not made filmic: %s", fr.reason.c_str());
+    }
     if (!g_eye) return false;
     std::vector<uint8_t> patched;
     eye_adaption::Report er;
@@ -373,9 +455,23 @@ bool patch_pixel_shader(const void* code, size_t size, std::vector<uint8_t>* out
     // GI's irradiance, which is the light of what is behind it (patch/glass.h)
     if (g_glass) {
         glass::Report gr;
-        const glass::Result gres = glass::patch(code, size, out, &gr);
+        const glass::Result gres = glass::patch(code, size, out, &gr, g_glass_fog, g_glass_opacity);
         if (gres == glass::Result::Patched) {
             ++g_glass_patched;
+            // with the volumetric fog, the core's fog at the glass in place of the game's (t21; patch/glass.h): the game's
+            // left out where it is there; if that cannot be, the glass as before (the game's fog alone)
+            if (g_glass_fog) {
+                std::vector<uint8_t> fogged;
+                fog::Report fr;
+                if (fog::patch(out->data(), out->size(), &fogged, &fr, glass::kGlassFogSlot) == fog::Result::Patched) {
+                    *out = std::move(fogged);
+                    ++g_glass_fog_patched;
+                } else {
+                    if (g_glass_fog_unsupported.fetch_add(1) < 4)
+                        LOG("gi: a glass shader keeps the game's fog: %s", fr.reason.empty() ? fog::name(fr.result) : fr.reason.c_str());
+                    glass::patch(code, size, out, &gr, false, g_glass_opacity);
+                }
+            }
             return true;
         }
         if (gres == glass::Result::Unsupported && g_glass_unsupported.fetch_add(1) < 4)
@@ -443,6 +539,18 @@ bool patch_pixel_shader(const void* code, size_t size, std::vector<uint8_t>* out
             LOG("gi: a lit shader's sun not tinted by the clear glass: %s", tr.reason.c_str());
         }
     }
+    // the cloth's rim light (rfg-brdf-cloth_rimlight), on a base lit pass as patched so far: scaled where traced
+    if (g_rim && r == ambient::Result::Patched) {
+        std::vector<uint8_t> rl;
+        rim_light::Report lr;
+        const rim_light::Result l = rim_light::patch(out->data(), out->size(), g_rim_scale, &rl, &lr);
+        if (l == rim_light::Result::Patched) {
+            *out = std::move(rl);
+            ++g_rim_patched;
+        } else if (l == rim_light::Result::Unsupported && g_rim_unsupported.fetch_add(1) < 4) {
+            LOG("gi: a lit shader's rim light not scaled: %s", lr.reason.c_str());
+        }
+    }
     return patched;
 }
 
@@ -453,11 +561,18 @@ void report(bool) {
     LOG("gi: the sky's reflection scaled by the traced light in %u shaders (where the reflections could not go; %u not)",
         g_specocc_patched.load(), g_specocc_unsupported.load());
     if (g_glass)
-        LOG("gi: the glass lit by the path tracer (t%u) in %u shaders (%u not patched)", glass::kGlassSlot, g_glass_patched.load(),
-            g_glass_unsupported.load());
+        LOG("gi: the glass lit by the path tracer (t%u) in %u shaders (%u not patched); the fog in front of it the core's (t%u) "
+            "in %u of them (%u keep the game's)", glass::kGlassSlot, g_glass_patched.load(), g_glass_unsupported.load(),
+            glass::kGlassFogSlot, g_glass_fog_patched.load(), g_glass_fog_unsupported.load());
     if (g_tint)
         LOG("gi: the sun's light tinted by the clear glass it crosses (t%u) in %u shaders (%u not patched)", sun_tint::kSunTintSlot,
             g_tint_patched.load(), g_tint_unsupported.load());
+    if (g_glass && g_cfg.gi_glass_tint > 0.0)
+        LOG("gi: what is seen through clear glass took its colour (GI.GlassTint %g) in %llu frames", g_cfg.gi_glass_tint,
+            static_cast<unsigned long long>(g_view_tinted));
+    if (g_rim)
+        LOG("gi: the characters' cloth's rim light times %g where the path tracer lights it (GI.RimLight) in %u shaders (%u not "
+            "patched)", double(g_rim_scale), g_rim_patched.load(), g_rim_unsupported.load());
     if (g_fog)
         LOG("gi: the volumetric fog (t%u): the game's fog left out where it is in %u shaders (%u lit passes adding its colour, "
             "the others lights' passes; %u not patched); bound for %llu lit passes, blended over the lit scene in %llu frames "
@@ -468,6 +583,9 @@ void report(bool) {
     if (g_eye)
         LOG("gi: the eye's adaptation below its base %g (Tonemap.EyeAdaptationDark) in %u shaders (%u adaptations; %u not "
             "patched)", g_cfg.tonemap_eye_adaptation_dark, g_eye_patched.load(), g_eye_mads.load(), g_eye_unsupported.load());
+    if (g_filmic)
+        LOG("gi: the filmic tone curve (Tonemap.Filmic %g, FilmicExposure %g) in %u of rl_hdr's composites (%u not patched)",
+            g_cfg.tonemap_filmic, g_cfg.tonemap_filmic_exposure, g_filmic_patched.load(), g_filmic_unsupported.load());
     if (g_floor)
         LOG("gi: the sun's specular in full shadow %.3g where traced (the game's 0.05 elsewhere), patched into %u shaders (%u not); "
             "sun terms that never met the shadow shadowed in %u",

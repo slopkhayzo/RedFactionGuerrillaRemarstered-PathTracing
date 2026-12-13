@@ -33,6 +33,7 @@ struct Options {
     float shadow_sun_angle = 0.5f;
     int shadow_filter_radius = 2;
     int shadow_history = 12;
+    float shadow_terminator_skip = 0.5f;  // OpenRFG (VOM) Shadows.TerminatorSkip
     int ao_rays = 0;          // 0: no ambient occlusion
     float ao_radius = 2.0f;
     int debug_view = 0;
@@ -44,6 +45,7 @@ struct Options {
     float gi_bounce = 1.0f;
     float gi_sun_bounce_albedo = 0.0f;  // GI.SunBounceAlbedo (rfgrt_ipc::Block::gi_sun_bounce_albedo)
     float gi_shade_bounce_albedo = 0.0f;  // GI.ShadeBounceAlbedo (rfgrt_ipc::Block::gi_shade_bounce_albedo)
+    float gi_screen_light = 0.0f;             // GI.ScreenLight (rfgrt_ipc::Block::gi_screen_light)
     float gi_sky = 1.0f;
     bool gi_cache = true;  // the world radiance cache (GI.Cache)
     bool gi_glass = true;  // the glass's light (GI.Glass): a texture the core writes, the patched glass shader reads at t17
@@ -51,8 +53,10 @@ struct Options {
     float refl_glass_f0 = 0.2f;   // the clear glass's reflectance at normal incidence (Reflections.GlassReflectance)
     bool frosted_glass = true;    // the translucent glass diffuses the light through it (GI.FrostedGlass)
     bool window_tint = true;      // the clear glass tints the sun's light through it (GI.WindowTint): a texture at t20
+    float glass_tint = 0.0f;      // OpenRFG64: what is seen through clear glass takes its colour (GI.GlassTint; 0: none)
     bool tlas_fast_trace = true;  // the TLAS built for fast tracing (Mirror.TlasFastTrace)
     bool dred = true;             // the core's device keeps its removed-device data (Host.Dred)
+    float gi_clamp = 0.0f;  // OpenRFG64 GI.Clamp (rfgrt_ipc::Block::gi_clamp)
     float terrain_albedo[3] = {0.032f, 0.010f, 0.002f};  // what the rays take for the terrain's albedo (GI.TerrainAlbedo)
     int gi_denoiser = 2;  // the GI's denoiser (GI.Denoiser: 0 one pass, 1 wavelet, 2 Ray Reconstruction)
     int dlss_mode = 1;    // Ray Reconstruction's mode (DLSS.Mode; rfgrt_ipc::Block::dlss_mode)
@@ -60,6 +64,17 @@ struct Options {
     float fog_sun_share = 0.65f;
     float fog_anisotropy = 0.25f;
     float fog_density = 1.0f;  // Test.FogDensity
+    float fog_near = 0.5f;     // Fog.Near
+    int fog_history = 20;      // Fog.History
+    int fog_rays = 1;          // Fog.Rays
+    bool fog_filter = true;    // Fog.Filter
+    bool fog_walls = true;     // Fog.Walls
+    float fog_dust = 0.0f;        // OpenRFG64 Fog.IndoorDust: the indoor dust's extinction per metre (0: none)
+    float fog_dust_light = 1.0f;  // OpenRFG64 Fog.IndoorDustLight
+    bool fog_sky_haze = true;     // OpenRFG64 Fog.SkyHaze
+    float fog_bounce = 0.0f;      // OpenRFG (VOM) Fog.Bounce
+    float fog_lights_surfaces = 0.0f;  // OpenRFG (VOM) Fog.LightsSurfaces
+    bool fog_glass = true;     // Fog.Glass: the fog in front of the glass, a texture the core writes, the glass shader reads at t21
     float gi_sky_drawn = 1.0f;  // the drawn sky for rays that get out (GI.SkyDrawn)
     int light_masks = 0;      // shadow masks of dynamic lights (0: none)
     bool refl_enabled = false;  // reflections (a texture the core writes, the patched lit shaders read at t16)
@@ -67,6 +82,7 @@ struct Options {
     float refl_gloss = 32.0f;
     int refl_history = 6;
     int refl_filter_radius = 1;
+    float refl_blur_distance = 30.0f;
     bool in_process = false; // 64-bit builds: the core on a thread of this process
 };
 
@@ -79,8 +95,8 @@ public:
     bool start(ID3D11Device* device);
     // Asks the core to stop and waits up to `wait_ms` for it to exit (its log complete). Nothing is released: the
     // session is ending, and the render thread may still be using the link (ring writes fail from now on). The host
-    // process ends with the game in any case (job object).
-    void request_stop(uint32_t wait_ms);
+    // process ends with the game in any case (job object). True when no core runs any more.
+    bool request_stop(uint32_t wait_ms);
     // Stops the core and releases all the link holds (the shared region, fences, frame textures, events, threads), so
     // that start() starts a new core: path tracing switched off (core/active.h). Call it once no thread but the scene
     // ring's writers uses the link (path tracing off, its frame work finished); those are waited out. True when the
@@ -122,9 +138,15 @@ public:
     // What the clear glass in front of each pixel reflects (Reflections.Glass; glass_light.hlsl), for the patched glass
     // shader's t19 (null: none)
     ID3D11ShaderResourceView* glass_refl_srv() const { return glass_refl_srv_; }
+    // The volumetric fog between the camera and the clear glass in front of each pixel (fog_apply.hlsl), for the patched
+    // glass shader's t21 (null: none, the game's fog on the glass)
+    ID3D11ShaderResourceView* glass_fog_srv() const { return glass_fog_srv_; }
     // What of the sun's light the clear glass lets through to each pixel's surface (GI.WindowTint; shaders/sun_tint.hlsl),
     // for the patched lit shaders' t20 (null: none)
     ID3D11ShaderResourceView* sun_tint_srv() const { return sun_tint_srv_; }
+    // OpenRFG64: what the clear glass between the camera and each pixel's surface does to its colour (GI.GlassTint;
+    // shaders/view_tint.hlsl), multiplied into the lit scene before the glass is drawn (null: none)
+    ID3D11ShaderResourceView* view_tint_srv() const { return view_tint_srv_; }
     // The volumetric fog in front of each pixel's surface (shaders/fog_apply.hlsl), blended over the lit scene; null
     // without it.
     ID3D11ShaderResourceView* fog_srv() const { return fog_srv_; }
@@ -221,9 +243,15 @@ private:
     ID3D11Texture2D* glass_refl_ = nullptr;
     ID3D11ShaderResourceView* glass_refl_srv_ = nullptr;
     void* glass_refl_nt_ = nullptr;
+    ID3D11Texture2D* glass_fog_ = nullptr;
+    ID3D11ShaderResourceView* glass_fog_srv_ = nullptr;
+    void* glass_fog_nt_ = nullptr;
     ID3D11Texture2D* sun_tint_ = nullptr;
     ID3D11ShaderResourceView* sun_tint_srv_ = nullptr;
     void* sun_tint_nt_ = nullptr;
+    ID3D11Texture2D* view_tint_ = nullptr;
+    ID3D11ShaderResourceView* view_tint_srv_ = nullptr;
+    void* view_tint_nt_ = nullptr;
     ID3D11Texture2D* fog_ = nullptr;
     ID3D11ShaderResourceView* fog_srv_ = nullptr;
     void* fog_nt_ = nullptr;

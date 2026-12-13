@@ -38,10 +38,7 @@ uint cache_facing(float3 n) {
 // A world position's cell (render-offset space + world.xyz), its normal and its distance from the camera -> its bucket's
 // first slot and its key (two hashes of the same cell, from different seeds: a cell is taken for another only if both
 // agree).
-void cache_cell(float3 p, float3 n, float dist, out uint base, out uint key) {
-    const uint level = cache_level(dist);
-    const int3 c = int3(floor((p + world.xyz) / (0.125 * exp2(float(level)))));
-    const uint tag = (level << 3) | cache_facing(n);
+void cache_key(int3 c, uint tag, out uint base, out uint key) {
     uint a = cache_hash(uint(c.x) + 0x9E3779B9u);
     a = cache_hash(a ^ uint(c.y));
     a = cache_hash(a ^ uint(c.z));
@@ -54,6 +51,17 @@ void cache_cell(float3 p, float3 n, float dist, out uint base, out uint key) {
     key = b ? b : 1u;
 }
 
+void cache_cell(float3 p, float3 n, float dist, out uint base, out uint key) {
+    const uint level = cache_level(dist);
+    const int3 c = int3(floor((p + world.xyz) / (0.125 * exp2(float(level)))));
+    cache_key(c, (level << 3) | cache_facing(n), base, key);
+}
+
+// OpenRFG64: whether a cell (its value) holds the game's lighting of now: updated since the lighting last moved (rtcore.cpp
+// light_epoch: a sector's own sun, ambient and fog; world.w the frames since, + 1). A cell from before is left for the
+// rays to light with the lighting of now, or Parker's red stayed in the bounce light all through Dust.
+bool cache_fresh(float4 v) { return (shadow.w + 1u) - asuint(v.a) <= uint(world.w) - 1u; }
+
 // The radiance the cache holds for a surface point (its normal facing where the ray came from); false if none.
 bool cache_radiance(float3 p, float3 n, out float3 L) {
     L = 0;
@@ -64,8 +72,42 @@ bool cache_radiance(float3 p, float3 n, out float3 L) {
         if (cache_keys[base + i] != key) continue;
         const float4 v = cache_value[base + i];
         if (asuint(v.a) == 0u) return false;  // made this frame, not averaged yet
+        if (!cache_fresh(v)) return false;  // OpenRFG64: from before the lighting moved
         L = v.rgb;
         return true;
     }
     return false;
+}
+
+// OpenRFG64: the cache's radiance at p interpolated between the eight cells around it (trilinear over their centres, at
+// p's level and facing; the cells it has), for what a mirror shows: read at one cell, a road or the terrain off screen
+// showed in a window as a staircase of flat blocks (cells of 1.5 % of the distance: 2 m at 100 m). Returns the share of
+// the weight the cells it has carry (0: none, L 0).
+float cache_radiance_smooth(float3 p, float3 n, out float3 L) {
+    L = 0;
+    if (world.w == 0.0) return 0.0;
+    const uint level = cache_level(length(p - cam_origin.xyz));
+    const float3 g = (p + world.xyz) / (0.125 * exp2(float(level))) - 0.5;
+    const float3 f = g - floor(g);
+    const int3 c0 = int3(floor(g));
+    const uint tag = (level << 3) | cache_facing(n);
+    float wsum = 0.0;
+    for (uint i = 0; i < 8u; ++i) {
+        const int3 o = int3(i & 1u, (i >> 1) & 1u, i >> 2);
+        const float w = (o.x ? f.x : 1.0 - f.x) * (o.y ? f.y : 1.0 - f.y) * (o.z ? f.z : 1.0 - f.z);
+        if (w <= 1e-4) continue;
+        uint base, key;
+        cache_key(c0 + o, tag, base, key);
+        for (uint j = 0; j < kCacheBucket; ++j) {
+            if (cache_keys[base + j] != key) continue;
+            const float4 v = cache_value[base + j];
+            if (asuint(v.a) != 0u && all(isfinite(v.rgb)) && cache_fresh(v)) {
+                L += v.rgb * w;
+                wsum += w;
+            }
+            break;
+        }
+    }
+    if (wsum > 0.0) L /= wsum;
+    return wsum;
 }

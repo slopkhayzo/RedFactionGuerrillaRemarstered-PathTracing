@@ -92,11 +92,15 @@ void main(uint3 id : SV_DispatchThreadID) {
                                 cap = min(cap, 6.0);
                         }
                     }
-                    const float n = min(old.a + 1.0, cap);
+                    // OpenRFG64: cut short by halves (32, 16, 8, 4, 3), not at once: dropping a long history to 3 frames in
+                    // one step let a few frames' noise through all together, and the light flickered as it changed
+                    const float n = min(old.a + 1.0, max(cap, old.a * 0.5));
                     h = float4(lerp(old.rgb, v, 1.0 / n), n);
                 }
             }
         }
     }
+    // OpenRFG64: a history not finite starts over (it would stay so, the light tinted, until the pixel's history broke)
+    if (!all(isfinite(h))) h = float4(all(isfinite(v)) ? v : float3(0.0, 0.0, 0.0), 1.0);
     history[id.xy] = h;
 }

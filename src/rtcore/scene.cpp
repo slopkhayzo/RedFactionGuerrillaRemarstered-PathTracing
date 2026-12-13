@@ -41,16 +41,26 @@ float finite_or(float v, float fallback, float lo, float hi) {
 }
 
 // A material entry as the shaders read it (trace_common.hlsli): x the texture + 1 (0: none) and bit 31 (known), y the
-// tiling, z the colour's r and g, w its b and the self-illumination, halves.
+// tiling, z the colour's r and g, w its b and the self-illumination, halves. OpenRFG64: bit 30 of x an emitter
+// (kMaterialEmitter), its self-illumination then the light it gives off (up to 256).
 void pack_material(const MaterialEntry& e, bool texture_ok, uint32_t out[4]) {
     const bool tex = texture_ok && e.texture < kMaxTextures;
-    out[0] = 0x80000000u | (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
+    const bool emitter = (e.flags & kMaterialEmitter) != 0;
+    // OpenRFG64: bit 29 the terrain's baked colour map (kMaterialTerrain)
+    // OpenRFG64: bits 16-23 the reflections' lobe exponent (MaterialEntry.gloss), log-coded: exp2(code / 16), 0 unset
+    uint32_t gloss = 0;
+    if (std::isfinite(e.gloss) && e.gloss >= 1.0f) {
+        const float code = std::round(16.0f * std::log2(e.gloss));
+        gloss = code < 1.0f ? 1u : code > 255.0f ? 255u : uint32_t(code);
+    }
+    out[0] = 0x80000000u | (emitter ? 0x40000000u : 0u) | ((e.flags & kMaterialTerrain) ? 0x20000000u : 0u) |
+             ((e.flags & kMaterialAlphaTest) ? 0x10000000u : 0u) | (gloss << 16) | (tex ? (e.texture + 1u) & 0xFFFFu : 0u);
     float tu = finite_or(e.tiling[0], 1.0f, -4096.0f, 4096.0f), tv = finite_or(e.tiling[1], 1.0f, -4096.0f, 4096.0f);
     if (tu == 0.0f) tu = 1.0f;
     if (tv == 0.0f) tv = 1.0f;
     out[1] = to_half(tu) | (to_half(tv) << 16);
     out[2] = to_half(finite_or(e.color[0], 1.0f, 0.0f, 16.0f)) | (to_half(finite_or(e.color[1], 1.0f, 0.0f, 16.0f)) << 16);
-    out[3] = to_half(finite_or(e.color[2], 1.0f, 0.0f, 16.0f)) | (to_half(finite_or(e.self_illumination, 0.0f, 0.0f, 1.0f)) << 16);
+    out[3] = to_half(finite_or(e.color[2], 1.0f, 0.0f, 16.0f)) | (to_half(finite_or(e.self_illumination, 0.0f, 0.0f, emitter ? 256.0f : 1.0f)) << 16);
 }
 
 constexpr uint64_t kUploadBytes = 64ull << 20;   // positions and indices waiting for their builds
@@ -313,7 +323,14 @@ bool Scene::read_records(int si) {
 Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, int si) {
     const bool skinned = (m.flags & kMeshSkinned) != 0;
     const bool uv = (m.flags & kMeshUV) != 0;
-    const MeshLayout l = mesh_layout(m.vertex_count, m.index_count, m.index_bytes, m.submesh_count, m.range_count, skinned, uv);
+    const bool normals_sent = uv && (m.flags & kMeshNormals) != 0;
+    const MeshLayout l = mesh_layout(m.vertex_count, m.index_count, m.index_bytes, m.submesh_count, m.range_count, skinned, uv,
+                                     normals_sent);
+    // OpenRFG (VOM): the vertex normals go beside each vertex's texture coordinates (a 12-byte stride: float2, then the
+    // normal's unorm8 x, y, z), the header's offset (256-aligned) with bit 0 set (materials.hlsli uv_stride), the GI
+    // reading them as they are (trace_common.hlsli smooth_normal_at); a skinned mesh's with bit 1 instead: the bind
+    // pose's, which skin.hlsl poses with each instance's palette into the frame's posed normals (skinning.h)
+    const bool normals = normals_sent;
     if (l.bytes != m.h.bytes || (m.index_bytes != 2 && m.index_bytes != 4) || !m.vertex_count || !m.submesh_count ||
         m.submesh_count > kMaxItems)
         return Added::Rejected;
@@ -327,7 +344,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     }
     const uint64_t pos_bytes = uint64_t(m.vertex_count) * 12, idx_bytes = uint64_t(m.index_count) * m.index_bytes;
     const uint64_t skin_bytes = skinned ? uint64_t(m.vertex_count) * 8 : 0;
-    const uint64_t uv_bytes = uv ? uint64_t(m.vertex_count) * 8 : 0;
+    const uint64_t uv_bytes = uv ? uint64_t(m.vertex_count) * (normals ? 12 : 8) : 0;
     // The geometry tables: per submesh a header (the texture coordinates' offset from the positions, or all bits set; the
     // mesh's material slot), then for each of its BLAS's geometries (its valid ranges, in order, as the build loop below
     // takes them) its first index and its material map entry, for what rays hit (trace_common.hlsli).
@@ -355,7 +372,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     const uint64_t table_bytes = tables.size() * 4;
     const uint64_t uv_at = round256(pos_bytes) + round256(idx_bytes) + round256(skin_bytes) + round256(table_bytes);
     if (uv && uv_at < 0xFFFFFFFFull)
-        for (size_t h : headers) tables[h] = uint32_t(uv_at);
+        for (size_t h : headers) tables[h] = uint32_t(uv_at) | (normals ? (skinned ? 2u : 1u) : 0u);
     const uint64_t need = uv_at + round256(uv_bytes);
     if (need > upload_size_ / 2) return Added::Rejected;
     const uint64_t off = upload_alloc(need);
@@ -381,7 +398,14 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
     if (skinned) memcpy(upload_cpu_ + off + round256(pos_bytes) + round256(idx_bytes), record + l.skin, skin_bytes);
     if (table_bytes)
         memcpy(upload_cpu_ + off + round256(pos_bytes) + round256(idx_bytes) + round256(skin_bytes), tables.data(), table_bytes);
-    if (uv_bytes) memcpy(upload_cpu_ + off + uv_at, record + l.uv, uv_bytes);
+    if (uv_bytes && !normals) memcpy(upload_cpu_ + off + uv_at, record + l.uv, uv_bytes);
+    if (uv_bytes && normals) {  // OpenRFG (VOM): interleaved, uv then normal
+        uint8_t* dst = upload_cpu_ + off + uv_at;
+        for (uint32_t v = 0; v < m.vertex_count; ++v) {
+            memcpy(dst + size_t(v) * 12, record + l.uv + size_t(v) * 8, 8);
+            memcpy(dst + size_t(v) * 12 + 8, record + l.normals + size_t(v) * 4, 4);
+        }
+    }
     const D3D12_GPU_VIRTUAL_ADDRESS vb = upload_->GetGPUVirtualAddress() + off;
     const D3D12_GPU_VIRTUAL_ADDRESS ib = vb + round256(pos_bytes);
 
@@ -407,6 +431,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
         mesh.tables_at = mesh.skin_at + round256(skin_bytes);
         mesh.table_at = std::move(table_at);
         mesh.skinned = skinned;
+        mesh.uv_normals_at = normals ? uv_at : 0;  // OpenRFG (VOM)
         stats_.geo_bytes += int64_t(need);
         if (skinned) ++stats_.skinned_live;
     } else if (stats_.geo_full++ == 0) {
@@ -495,6 +520,7 @@ Scene::Added Scene::add_mesh(const MeshAdd& m, const uint8_t* record, Slot& s, i
 
 void Scene::remove_mesh(uint32_t id) {
     mesh_glass_.erase(id);
+    mesh_alpha_.erase(id);
     mesh_materials_.erase(id);
     auto it = meshes_.find(id);
     if (it == meshes_.end()) {
@@ -613,6 +639,7 @@ bool Scene::skin_view(uint32_t mesh_id, uint32_t submesh, SkinView* out) const {
     out->positions = base;
     out->indices = base + m.indices_at;
     out->skin = base + m.skin_at;
+    out->uv_normals = m.uv_normals_at ? base + m.uv_normals_at : 0;  // OpenRFG (VOM)
     out->vertex_count = m.vertex_count;
     out->index_count = m.index_count;
     out->index_bytes = m.index_bytes;
@@ -775,12 +802,18 @@ void Scene::set_materials(const MeshMaterials& mm) {
     const auto* in = reinterpret_cast<const MaterialEntry*>(reinterpret_cast<const uint8_t*>(&mm) + sizeof(MeshMaterials));
     std::vector<uint32_t>& packed = mesh_materials_[mm.mesh_id];
     packed.assign(size_t(count) * 4, 0u);
+    uint32_t alpha = 0;  // OpenRFG64: the alpha-tested entries with a texture (tlas.cpp: their instances non-opaque)
     for (uint32_t i = 0; i < count; ++i) {
         const bool ok = in[i].texture < kMaxTextures && texture_ok_[in[i].texture];
+        if (ok && (in[i].flags & kMaterialAlphaTest) && i < 32) alpha |= 1u << i;
         pack_material(in[i], ok, packed.data() + size_t(i) * 4);
         ++mstats_.entries;
         if (ok) ++mstats_.textured_entries;
     }
+    if (alpha)
+        mesh_alpha_[mm.mesh_id] = alpha;
+    else
+        mesh_alpha_.erase(mm.mesh_id);
     auto it = meshes_.find(mm.mesh_id);
     if (it != meshes_.end() && it->second.material_slot != 0xFFFFFFFFu) fill_slot(it->second.material_slot, mm.mesh_id);
 }

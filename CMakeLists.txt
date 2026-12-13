@@ -69,6 +69,8 @@ if(RFGRT_X64)
     dxc_shader(CORE_SHADERS gi_atrous_cs cs_6_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/gi_atrous.hlsl)
     dxc_shader(CORE_SHADERS light_shadow_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/light_shadow.hlsl)
     dxc_shader(CORE_SHADERS reflect_trace_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/reflect_trace.hlsl)
+    dxc_shader(CORE_SHADERS refl_temporal_cs cs_6_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/refl_temporal.hlsl)
+    dxc_shader(CORE_SHADERS refl_filter_cs cs_6_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/refl_filter.hlsl)
     dxc_shader(CORE_SHADERS cache_update_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/cache_update.hlsl)
     dxc_shader(CORE_SHADERS cache_resolve_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/cache_resolve.hlsl)
     dxc_shader(CORE_SHADERS sky_update_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/sky_update.hlsl)
@@ -79,6 +81,7 @@ if(RFGRT_X64)
     dxc_shader(CORE_SHADERS glass_light_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/glass_light.hlsl)
     dxc_shader(CORE_SHADERS glass_filter_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/glass_filter.hlsl)
     dxc_shader(CORE_SHADERS sun_tint_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/sun_tint.hlsl)
+    dxc_shader(CORE_SHADERS view_tint_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/view_tint.hlsl)
     dxc_shader(CORE_SHADERS fog_inject_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/fog_inject.hlsl)
     dxc_shader(CORE_SHADERS fog_integrate_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/fog_integrate.hlsl)
     dxc_shader(CORE_SHADERS fog_apply_cs cs_6_5 ${CMAKE_CURRENT_SOURCE_DIR}/src/rtcore/shaders/fog_apply.hlsl)
@@ -97,6 +100,9 @@ if(RFGRT_X64)
     # DLSS Ray Reconstruction (GI.Denoiser=2): NVIDIA's DLSS SDK in third_party/dlss, fetched by tools/fetch_dlss.ps1
     # (out of git). Without it the core builds without Ray Reconstruction and the GI keeps its own denoiser.
     set(RFGRT_DLSS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/dlss")
+    if(DEFINED OPENRFG_DLSS_SDK_RESOLVED)  # inside OpenRFG64: its cmake/openrfg_sdks.cmake found the SDK (maybe outside the tree)
+        set(RFGRT_DLSS_DIR "${OPENRFG_DLSS_SDK_RESOLVED}")
+    endif()
     set(RFGRT_DLSS_RUNTIME "${RFGRT_DLSS_DIR}/lib/Windows_x86_64/rel/nvngx_dlssd.dll")
     if(EXISTS "${RFGRT_DLSS_DIR}/include/nvsdk_ngx.h" AND EXISTS "${RFGRT_DLSS_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib"
        AND EXISTS "${RFGRT_DLSS_RUNTIME}")
@@ -113,7 +119,8 @@ if(RFGRT_X64)
     # The shader patcher's offline check on the game's extracted shaders (tools/shaderpatch/main.cpp).
     add_executable(shaderpatch tools/shaderpatch/main.cpp src/rfgrt/patch/dxbc.cpp src/rfgrt/patch/ambient.cpp
         src/rfgrt/patch/light_pass.cpp src/rfgrt/patch/shadow_floor.cpp src/rfgrt/patch/glass.cpp
-        src/rfgrt/patch/spec_occlusion.cpp src/rfgrt/patch/fog.cpp src/rfgrt/patch/sun_tint.cpp)
+        src/rfgrt/patch/spec_occlusion.cpp src/rfgrt/patch/fog.cpp src/rfgrt/patch/sun_tint.cpp
+        src/rfgrt/patch/rim_light.cpp)
     target_include_directories(shaderpatch PRIVATE src/rfgrt)
     target_compile_definitions(shaderpatch PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
     target_compile_options(shaderpatch PRIVATE /W4 /permissive- /utf-8 /Zi)
@@ -136,6 +143,7 @@ fxc_shader(PLUGIN_SHADERS apply_result_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src
 fxc_shader(PLUGIN_SHADERS debug_view_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/debug_view_ps.hlsl)
 fxc_shader(PLUGIN_SHADERS radiance_view_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/radiance_view_ps.hlsl)
 fxc_shader(PLUGIN_SHADERS fog_composite_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/fog_composite_ps.hlsl)
+fxc_shader(PLUGIN_SHADERS tint_composite_ps ps_5_0 ${CMAKE_CURRENT_SOURCE_DIR}/src/rfgrt/shaders/tint_composite_ps.hlsl)
 
 add_library(rfgrt SHARED
     src/rfgrt/main.cpp
@@ -158,8 +166,11 @@ add_library(rfgrt SHARED
     src/rfgrt/render/gi.cpp
     src/rfgrt/render/lights.cpp
     src/rfgrt/render/sky_particles.cpp
+    src/rfgrt/render/emitters.cpp
     src/rfgrt/menu/display_rows.cpp
     src/rfgrt/rt/link.cpp
+    src/rfgrt/mirror/screen_quads.cpp
+    src/rfgrt/mirror/traced_lights.cpp
     src/rfgrt/mirror/geometry.cpp
     src/rfgrt/mirror/geometry_census.cpp
     src/rfgrt/mirror/instances.cpp
@@ -171,8 +182,10 @@ add_library(rfgrt SHARED
     src/rfgrt/patch/glass.cpp
     src/rfgrt/patch/sun_tint.cpp
     src/rfgrt/patch/spec_occlusion.cpp
+    src/rfgrt/patch/rim_light.cpp
     src/rfgrt/patch/fog.cpp
     src/rfgrt/patch/eye_adaption.cpp
+    src/rfgrt/patch/filmic.cpp
     src/rfgrt/present/presenter.cpp
     src/rfgrt/present/remote.cpp
     src/rfgrt/present/framegen.cpp
@@ -192,6 +205,9 @@ endif()
 # third_party/streamline, out of git, fetched by tools/fetch_streamline.ps1. Its runtime DLLs go next to the plugin,
 # which loads them from there; without them the plugin builds with frame generation unavailable.
 set(RFGRT_STREAMLINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/streamline")
+if(DEFINED OPENRFG_STREAMLINE_SDK_RESOLVED)  # inside OpenRFG64: its cmake/openrfg_sdks.cmake found the SDK (maybe outside the tree)
+    set(RFGRT_STREAMLINE_DIR "${OPENRFG_STREAMLINE_SDK_RESOLVED}")
+endif()
 set(RFGRT_STREAMLINE_RUNTIMES sl.interposer.dll sl.common.dll sl.dlss_g.dll sl.reflex.dll sl.pcl.dll nvngx_dlssg.dll)
 set(RFGRT_STREAMLINE_FOUND ${RFGRT_X64})
 if(NOT EXISTS "${RFGRT_STREAMLINE_DIR}/include/sl.h")
