@@ -25,6 +25,7 @@
 #include "present/framegen.h"
 #include "render/d3d_state.h"
 #include "render/seam.h"
+#include "rt/link.h"
 #if defined(RFGRT_STREAMLINE)
 #include "fg_motion_cs.h"  // dxc: g_fg_motion_cs
 #include "fg_ui_cs.h"      // dxc: g_fg_ui_cs
@@ -38,6 +39,7 @@ namespace {
 constexpr UINT kBuffers = 3;          // our swap chain's buffers (flip model), and the game's frame copies
 constexpr int kPresentSlot = 8;       // IDXGISwapChain::Present in the vtable
 constexpr DWORD kWaitLimitMs = 5000;  // our queue that far behind: that frame goes to the game's chain
+constexpr DWORD kCoreStopMs = 2000;   // the game quits: the core's last frames and its release (0.1-0.3 s)
 constexpr double kReportSeconds = 10.0;
 // A present through Streamline this long turns frame generation off (one as its inputs start excepted: DLSS-G makes its
 // feature then, 440-500 ms in Space Engineers).
@@ -89,6 +91,8 @@ struct State {
     bool set_up = false;
     bool setup_tried = false;
     bool broken = false;  // ours could not present: the game's chain from now on
+    bool window_gone = false;  // the game's window went (shut_down)
+    DWORD render_thread = 0;  // the game's presents' thread
     ComPtr<IDXGIFactory4> factory;
     IDXGIFactory2* proxy_factory = nullptr;  // Streamline's proxy of it (kept for good)
     bool streamline = false;                 // our queue and chain made through Streamline's proxies
@@ -156,7 +160,10 @@ struct State {
     bool passes_broken = false;
     int64_t last_inputs = 0;           // QPC of the last present with frame generation's inputs
     bool long_present_allowed = false;  // a run of inputs starting (after a second or more without) allows one
-} s;
+};
+// Never destroyed: the libraries its objects live in (Streamline's plugins, Direct3D) can be unloaded before this one at
+// the process's exit, and releasing them then was an access violation. shut_down releases what has to go before that.
+State& s = *new State;
 
 bool active() { return s.wanted.load(std::memory_order_relaxed) || s.presenter_only; }
 
@@ -324,12 +331,39 @@ void make_child() {
         static_cast<void*>(s.parent), client.right - client.left, client.bottom - client.top, GetCurrentThreadId());
 }
 
-// The game's window procedure under ours: our window made when the render thread asks, everything else passed on.
+// The game's window goes, so the game quits: what stands on Streamline ended while its plugins, NGX and their threads
+// still run (framegen::shut_down says what leaving it to the process's exit did). In the window's own procedure: its
+// thread is the render thread, so no frame is under way and our window, its child, is still there. The core goes first:
+// Streamline shuts NGX down for the whole process, the core's Ray Reconstruction with it. Where one of them does not end,
+// the rest is left as it was before: to the process's exit.
+void shut_down() {
+    if (s.window_gone || !framegen::started()) return;
+    s.window_gone = true;
+    s.broken = true;  // the game's chain presents, should a frame still come
+    const DWORD thread = GetCurrentThreadId();
+    if (s.render_thread && s.render_thread != thread) {
+        LOG("presenter: the game's window goes on thread %lu, its frames came from %lu: Streamline left to the process's exit",
+            thread, s.render_thread);
+        return;
+    }
+    const int64_t start = session::qpc();
+    if (!rtlink::core_link().request_stop(kCoreStopMs)) return;  // (logged)
+    const double core_ms = ms_since(start);
+    release_ours();
+    if (s.chain) return;  // (logged)
+    framegen::shut_down();
+    LOG("presenter: the game's window goes: the core, our swap chain and Streamline ended in %.0f ms (the core %.0f)",
+        ms_since(start), core_ms);
+}
+
+// The game's window procedure under ours: our window made when the render thread asks, the end of the game's window,
+// everything else passed on.
 LRESULT CALLBACK parent_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
     if (message == kCreateMessage) {
         make_child();
         return 0;
     }
+    if (message == WM_DESTROY) shut_down();
     // OpenRFG64: tabbing out and back in, timed in the log (two GPU resets came near a tab-out: cause or effect?)
     if (message == WM_ACTIVATEAPP) LOG("presenter: the game %s the foreground", wparam ? "came to" : "left");
     else if (message == WM_SIZE) {
@@ -1065,6 +1099,7 @@ HRESULT STDMETHODCALLTYPE d_present(IDXGISwapChain* self, UINT sync_interval, UI
     // the game's chain (the one its frames end with) is taken over, ours and test presents go through as they are.
     if (s.on_seam) s.game = self;
     if (self == s.game && (flags & DXGI_PRESENT_TEST) == 0) {
+        s.render_thread = GetCurrentThreadId();
         seam::gpu_frame_end();  // OpenRFG64 timing: the game's GPU frame split (logged with the seam's numbers)
         if (active() && !s.broken) {
             HRESULT result = S_OK;

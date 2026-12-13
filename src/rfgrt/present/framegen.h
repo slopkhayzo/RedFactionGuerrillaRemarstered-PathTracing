@@ -41,6 +41,8 @@ struct Inputs {
 // started on `device`, DLSS-G and Reflex looked up. False when unavailable (the reason logged and in unavailable()).
 bool load(ID3D12Device* device);
 bool loaded();
+// Streamline runs in this process, with DLSS-G usable or not: shut_down is owed before the process's exit.
+bool started();
 // Streamline's proxy of a device or DXGI factory (slUpgradeInterface): the presenter's queue and swap chain are made
 // through them. The proxy holds the interface; the caller keeps the returned pointer for good.
 bool upgrade(void** interface_pointer);
@@ -64,5 +66,11 @@ void report(double seconds);
 // The presenter gives the game's presents back (frame generation switched off): DLSS-G set off now, so that when it is on
 // again it waits for a frame with inputs.
 void suspend();
+// The game quits: Streamline ended (slShutdown), as it asks, before the devices go and the process unloads its libraries.
+// Left to that, its DLSS-G plugin released its NGX feature when NGX was gone already: an access violation after exit() that
+// also cost the libraries after it their own endings. Once, on the render thread, after the presenter's chain was released
+// and with no other user of NGX at work: it shuts NGX down for every device in the process (the core's Ray
+// Reconstruction). Nothing here does anything afterwards.
+void shut_down();
 
 }  // namespace framegen

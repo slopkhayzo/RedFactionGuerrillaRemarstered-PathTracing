@@ -95,8 +95,8 @@ public:
     bool start(ID3D11Device* device);
     // Asks the core to stop and waits up to `wait_ms` for it to exit (its log complete). Nothing is released: the
     // session is ending, and the render thread may still be using the link (ring writes fail from now on). The host
-    // process ends with the game in any case (job object).
-    void request_stop(uint32_t wait_ms);
+    // process ends with the game in any case (job object). True when no core runs any more.
+    bool request_stop(uint32_t wait_ms);
     // Stops the core and releases all the link holds (the shared region, fences, frame textures, events, threads), so
     // that start() starts a new core: path tracing switched off (core/active.h). Call it once no thread but the scene
     // ring's writers uses the link (path tracing off, its frame work finished); those are waited out. True when the

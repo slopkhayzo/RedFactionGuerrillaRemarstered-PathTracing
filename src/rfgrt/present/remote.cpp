@@ -43,6 +43,7 @@ namespace {
 constexpr UINT kSlots = present_ipc::kSlots;
 constexpr int kPresentSlot = 8;          // IDXGISwapChain::Present in the vtable
 constexpr DWORD kDoneWaitMs = 2000;      // the helper's present (DLSS-G's pacing included): past this the game presents
+constexpr DWORD kEndWaitMs = 3000;       // the game quits: the helper's own end (Streamline's with it)
 constexpr double kReportSeconds = 10.0;
 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain* self, UINT sync_interval, UINT flags);
@@ -61,8 +62,10 @@ struct State {
     ComPtr<ID3D11DeviceContext> immediate;
     ComPtr<ID3D11DeviceContext4> immediate4;
     HWND parent = nullptr;
+    WNDPROC parent_proc = nullptr;  // the game window's procedure under our subclass
     // the helper
     bool setup_tried = false, started = false, broken = false, ready_logged = false;
+    bool window_gone = false;  // the game's window went (end_helper)
     HANDLE process = nullptr, job = nullptr, mapping = nullptr, frame_event = nullptr, done_event = nullptr;
     present_ipc::Block* block = nullptr;
     ComPtr<ID3D11Fence> ready;  // fence A: our copies (our values)
@@ -97,7 +100,9 @@ struct State {
     void* hooked = nullptr;  // the vtable slot our Present is in
     double wait_ms_sum = 0.0, wait_ms_max = 0.0;
     int64_t report_from = 0;
-} s;
+};
+// Never destroyed: Direct3D can be unloaded before this library at the process's exit (presenter.cpp).
+State& s = *new State;
 
 bool active() { return s.wanted.load(std::memory_order_relaxed) || s.presenter_only; }
 
@@ -282,6 +287,34 @@ bool make_fence(ComPtr<ID3D11Fence>& fence, uint64_t& helper_handle, const char*
     return helper_handle != 0;
 }
 
+// The game's window goes, so the game quits: the helper told to end, and waited for while it releases its swap chain and
+// shuts Streamline down; the game's exit would end it wherever it is (the job). Its window is a child of the game's: what
+// it sends this thread's windows meanwhile is answered, or the two would wait for each other.
+void end_helper() {
+    if (!s.started || s.window_gone) return;
+    s.window_gone = true;
+    s.broken = true;  // the game presents, should a frame still come
+    s.block->quit = 1;
+    SetEvent(s.frame_event);
+    const int64_t start = session::qpc();
+    DWORD waited = WAIT_TIMEOUT;
+    for (double ms = 0.0; ms < double(kEndWaitMs); ms = ms_since(start)) {
+        waited = MsgWaitForMultipleObjects(1, &s.process, FALSE, kEndWaitMs - DWORD(ms), QS_SENDMESSAGE);
+        if (waited != WAIT_OBJECT_0 + 1) break;
+        MSG message;
+        PeekMessageW(&message, nullptr, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);  // (the sent ones only)
+    }
+    if (waited == WAIT_OBJECT_0)
+        LOG("presenter: the game's window goes: the helper ended in %.0f ms", ms_since(start));
+    else
+        LOG("presenter: the game's window goes: the helper has not ended after %.0f ms (it ends with the game)", ms_since(start));
+}
+
+LRESULT CALLBACK parent_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_DESTROY) end_helper();
+    return CallWindowProcW(s.parent_proc, window, message, wparam, lparam);
+}
+
 // The game's device, the block, the helper started (in a job: it ends with the game), the fences and events handed to it.
 bool set_up(IDXGISwapChain* game) {
     if (s.started) return true;
@@ -364,6 +397,10 @@ bool set_up(IDXGISwapChain* game) {
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     s.started = true;
+    s.parent_proc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(s.parent, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&parent_proc)));
+    if (!s.parent_proc)
+        LOG("presenter: the game's window could not be subclassed (error %lu): the helper ends with the game's process", GetLastError());
     LOG("presenter: rfgrt_present.exe started (pid %lu) for the game's window %p on %ls: the game presents until it is ready",
         pi.dwProcessId, static_cast<void*>(s.parent), adapter_desc.Description);
     return true;

@@ -885,15 +885,18 @@ bool Link::stop(uint32_t wait_ms) {
     return true;
 }
 
-void Link::request_stop(uint32_t wait_ms) {
+bool Link::request_stop(uint32_t wait_ms) {
     std::lock_guard<std::mutex> lock(start_mutex_);
     start_failed_ = true;  // no start after this
-    if (!started_.load() || stopping_.exchange(true)) return;
-    block_->stop = 1;
-    if (stop_event_) SetEvent(static_cast<HANDLE>(stop_event_));
+    if (!started_.load()) return true;
+    if (!stopping_.exchange(true)) {
+        block_->stop = 1;
+        if (stop_event_) SetEvent(static_cast<HANDLE>(stop_event_));
+    }
     HANDLE core = static_cast<HANDLE>(process_ ? process_ : core_thread_);
-    if (core && !dead_.load() && WaitForSingleObject(core, wait_ms) != WAIT_OBJECT_0)
-        LOG("link: the core did not stop within %lu ms", static_cast<unsigned long>(wait_ms));
+    if (!core || dead_.load() || WaitForSingleObject(core, wait_ms) == WAIT_OBJECT_0) return true;
+    LOG("link: the core did not stop within %lu ms", static_cast<unsigned long>(wait_ms));
+    return false;
 }
 
 }  // namespace rtlink
