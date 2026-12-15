@@ -1174,12 +1174,17 @@ int run(const RunParams& p) {
         if (snapshots) {
             const int64_t pub = rfgrt_ipc::load64(&b->frame_published);
             if (pub > n) next = pub;
+        } else if (b->frame_generation != 0) {
+            next = n + 1;
         }
+        // OpenRFG (VOM): the timing's check below once stood between the two branches above, and the queued-ahead one became
+        // its else: with snapshots, whenever no new scene was published (the core ahead of the game), the core read the next
+        // number's slot before the plugin had written it, found it torn and read it again at once, a spin until the scene
+        // came (tens to hundreds of torn reads a frame); the skinning took the characters as posed in that frame already,
+        // and they were left out of its TLAS (no shadows, missing from the GI and the reflections)
         if (next && next != seenFrame) {  // OpenRFG64 timing: first seen
             seenFrame = next;
             seenAt = qpcNow();
-        } else if (b->frame_generation != 0) {
-            next = n + 1;
         }
         // A new set of frame textures: every frame queued with the current one finishes first.
         const int32_t gen = b->frame_generation;

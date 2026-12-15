@@ -47,6 +47,7 @@ private:
         ID3D12Resource* scratch = nullptr;   // the larger of the build's and the refit's
         bool built = false;
         int64_t last_frame = 0;
+        uint64_t named = 0;  // OpenRFG (VOM): the record() call that last named it (call_)
     };
     struct Work {
         Posed* posed;
@@ -73,6 +74,7 @@ private:
     ID3D12Resource* bones_ = nullptr;  // upload: ring_ x max_bones_ matrices
     uint8_t* bones_cpu_ = nullptr;
     std::unordered_map<uint32_t, Posed> posed_;
+    uint64_t call_ = 0;  // OpenRFG (VOM): record()'s calls, a torn frame scene's too
     std::vector<Work> work_;
     std::vector<D3D12_GPU_VIRTUAL_ADDRESS> override_;
     std::vector<uint32_t> overridden_;
