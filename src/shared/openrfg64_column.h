@@ -17,6 +17,8 @@ namespace openrfg64 {
 //   kind 'v' global: RVA.  kind 'p' public symbol by decorated name (vftables: ??_7X@@6B@): RVA.
 //   kind 'm' member: offset of 'member' in type 'name', plus 'addend'. 'member' is a path: a.b.c, with [i] for an
 //          array element and (Base) for a base class step (inherited members are also found without it).
+//   kind 'b' one-bit member (a bit field): its place in type 'name' in bits, its byte offset x 8 + its bit, plus
+//          'addend'; 'member' a path as for 'm'.
 //   kind 's' type size: sizeof('name'), plus 'addend'.
 struct Name {
     uint32_t* value;

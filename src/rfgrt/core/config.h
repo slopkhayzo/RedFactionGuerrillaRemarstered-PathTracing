@@ -194,12 +194,20 @@ struct Config {
     // passes not drawn (VOM's renderer hands them over; elsewhere render/lights.cpp's hook does); 0: drawn by the game,
     // shadowed by Lights.Enabled's masks
     bool lights_path_traced = false;
+    // Lights.Headlights: with Lights.PathTraced in a game whose cars have no headlight light (rfg.exe, OpenRFG64), the
+    // nearest this many cars with their headlights lit get a spot light each, as VOM's Dynamic Lights gives its cars at its
+    // default level (render/headlights.h); 0 none. Lights.HeadlightBrightness: their colour's scale (VOM's 1.6).
+    int lights_headlights = 4;
+    double lights_headlight_brightness = 1.6;
 
     // [Test]
     bool auto_load_save = false;  // main menu -> Load Game -> most recent save, without input
     bool block_save_writes = false;
     bool god_mode = false;
     bool ignore_focus = false;    // the game keeps running when its window is not in front (no quick pause)
+    // Test.HeadlightsAlways (Lights.Headlights): a shown car with its engine running counts as lit at any hour, so that a
+    // test drive has one at once (a car made by day turns its headlights on at a random moment of the first night hour)
+    bool test_headlights_always = false;
     int exit_after_main_menu_s = 0;
     int exit_after_gameplay_s = 0;
     int quit_after_gameplay_s = 0;  // the game's own quit at this gameplay second, as from its menu (its shutdown, its

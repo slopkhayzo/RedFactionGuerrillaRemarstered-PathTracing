@@ -3,6 +3,7 @@
 # fn NAME [@RVA] [as ALIAS]      function (RVA only when the name is overloaded)
 # var NAME [as ALIAS]            global variable
 # field TYPE::MEMBER [as ALIAS]  offset of a struct member (inherited members included)
+# bit TYPE::MEMBER [as ALIAS]    a one-bit field's place in its struct, in bits: its byte offset x 8 + its bit (rfg::bit)
 # size TYPE [as ALIAS]           size of a struct
 # enum NAME                      enum name table
 # Code never hard-codes an address or a layout: a 64-bit rfg.exe will have its own of both.
@@ -309,6 +310,35 @@ field rl_light::m_world_matrix as Light_worldMatrix
 field rl_light::m_attenuation_start as Light_attenuationStart
 field rl_light::m_hotspot_size as Light_hotspotSize
 field rl_light::m_hotspot_falloff_size as Light_hotspotFalloffSize
+# Lights.Headlights (render/headlights.h): in a game whose cars have no headlight light (rfg.exe, OpenRFG64: coronas only),
+# each car with its headlights lit gets a spot light for the path tracer, as OpenRFG's Dynamic Lights gives VOM's cars
+# one (vehicle_effects.cpp): where the game updates a car's lights each frame (vehicle_effects_process_lights), from the
+# car's flags and light records, at its headlights' tags (vehicle::get_tag_world_coords)
+fn vehicle_effects_process_lights
+fn vehicle::get_tag_world_coords
+field object::obj_flags as Object_flags
+bit object_flags::_dont_use_me as ObjectFlags_dontUseMe
+field vehicle::rdd as Vehicle_rdd
+field object_stream_resource<vehicle::resource_dependent_data>::m_data as VehicleRdd_data
+field object_stream_resource<vehicle::resource_dependent_data>::m_loaded as VehicleRdd_loaded
+field vehicle::m_flags as Vehicle_flags
+bit vehicle_flags::m_engine_running as VehicleFlags_engineRunning
+bit vehicle_flags::m_headlights_on as VehicleFlags_headlightsOn
+field vehicle::resource_dependent_data::m_num_components as VehicleData_numComponents
+field vehicle::resource_dependent_data::m_components as VehicleData_components
+field vehicle::resource_dependent_data::m_num_vehicle_lights as VehicleData_numLights
+field vehicle::resource_dependent_data::m_vehicle_lights as VehicleData_lights
+size vehicle_component as VehicleComponent_size
+field vehicle_component::m_flags as VehicleComponent_flags
+size vehicle_light as VehicleLight_size
+field vehicle_light::parent_idx as VehicleLight_parent
+field vehicle_light::mesh_light as VehicleLight_meshLight
+field vehicle_light::type as VehicleLight_type
+field vehicle_light::flags as VehicleLight_flags
+bit vehicle_light::vehicle_light_flags::is_broken as VehicleLightFlags_isBroken
+bit vehicle_light::vehicle_light_flags::broken as VehicleLightFlags_broken
+field vehicle_mesh_light::on_mesh_tags as MeshLight_onTags
+field mesh_tags::m_num_tags as MeshTags_num
 
 # the display menu's rows for the plugin's settings (menu/display_rows.h): set_detail_page makes a page's menu (the
 # general page's rows through display_info_update_menu), display_menu_enter opens the display menu, display_hint_callback

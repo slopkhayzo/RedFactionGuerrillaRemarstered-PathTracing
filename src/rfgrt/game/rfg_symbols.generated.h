@@ -75,6 +75,8 @@ inline uint32_t game_render_get_TOD_light = 0x003C2940;  // Steam 0x003C2960; ga
 inline uint32_t rl_renderer__set_light = 0x000F2AB0;  // Steam 0x000F2B50; rl_renderer::set_light, 330 bytes: void __thiscall rl_renderer::(rl_light*, bool)
 inline uint32_t rl_scene_renderer__render_lighting_passes = 0x0014DB40;  // Steam 0x0014DC00; rl_scene_renderer::render_lighting_passes, 1121 bytes: void __thiscall rl_scene_renderer::(rl_renderer*, rl_camera*, rl_light*, rl_batched_pass*, rl_renderable_instance**, uint, bool)
 inline uint32_t set_detail_page = 0x00502440;  // Steam 0x005024F0; set_detail_page, 1245 bytes: void __cdecl(enum detail_option_pages)
+inline uint32_t vehicle_effects_process_lights = 0x0077D560;  // Steam 0x0077D960; vehicle_effects_process_lights, 1692 bytes: void __cdecl(vehicle*)
+inline uint32_t vehicle__get_tag_world_coords = 0x00765090;  // Steam 0x00765480; vehicle::get_tag_world_coords, 223 bytes: bool __thiscall vehicle::(int, vector*, matrix*, vector*, matrix*)
 inline uint32_t display_menu_enter = 0x0050F670;  // Steam 0x0050F800; display_menu_enter, 500 bytes: void __cdecl(enum game_state)
 inline uint32_t display_hint_callback = 0x00501FD0;  // Steam 0x00502080; display_hint_callback, 389 bytes: void __cdecl(enum hint_type)
 inline uint32_t changes_made = 0x004AFAA0;  // Steam 0x004AFAA0; changes_made, 119 bytes: bool __cdecl()
@@ -283,6 +285,29 @@ inline uint32_t Light_worldMatrix = 0x8;  // rl_light::m_world_matrix: matrix43
 inline uint32_t Light_attenuationStart = 0xDC;  // rl_light::m_attenuation_start: float
 inline uint32_t Light_hotspotSize = 0xE8;  // rl_light::m_hotspot_size: float
 inline uint32_t Light_hotspotFalloffSize = 0xE4;  // rl_light::m_hotspot_falloff_size: float
+inline uint32_t Object_flags = 0x54;  // object::obj_flags: object_flags
+inline uint32_t ObjectFlags_dontUseMe = 0x17;  // object_flags::_dont_use_me: uchar:1@7, in bits (byte offset x 8 + bit)
+inline uint32_t Vehicle_rdd = 0x9C;  // vehicle::rdd: object_stream_resource<vehicle::resource_dependent_data>
+inline uint32_t VehicleRdd_data = 0x0;  // object_stream_resource<vehicle::resource_dependent_data>::m_data: vehicle::resource_dependent_data
+inline uint32_t VehicleRdd_loaded = 0x3470;  // object_stream_resource<vehicle::resource_dependent_data>::m_loaded: bool
+inline uint32_t Vehicle_flags = 0x3F24;  // vehicle::m_flags: vehicle_flags
+inline uint32_t VehicleFlags_engineRunning = 0xD;  // vehicle_flags::m_engine_running: uint:1@13, in bits (byte offset x 8 + bit)
+inline uint32_t VehicleFlags_headlightsOn = 0x2D;  // vehicle_flags::m_headlights_on: uint:1@13, in bits (byte offset x 8 + bit)
+inline uint32_t VehicleData_numComponents = 0x4;  // vehicle::resource_dependent_data::m_num_components: uint
+inline uint32_t VehicleData_components = 0x8;  // vehicle::resource_dependent_data::m_components: vehicle_component[11616 bytes]
+inline uint32_t VehicleData_numLights = 0x2ED8;  // vehicle::resource_dependent_data::m_num_vehicle_lights: uint
+inline uint32_t VehicleData_lights = 0x2EDC;  // vehicle::resource_dependent_data::m_vehicle_lights: vehicle_light[1120 bytes]
+inline uint32_t VehicleComponent_size = 0xB0;  // sizeof(vehicle_component)
+inline uint32_t VehicleComponent_flags = 0x4C;  // vehicle_component::m_flags: uint
+inline uint32_t VehicleLight_size = 0x38;  // sizeof(vehicle_light)
+inline uint32_t VehicleLight_parent = 0x18;  // vehicle_light::parent_idx: int
+inline uint32_t VehicleLight_meshLight = 0x1C;  // vehicle_light::mesh_light: vehicle_mesh_light*
+inline uint32_t VehicleLight_type = 0x20;  // vehicle_light::type: enum vehicle_light_type
+inline uint32_t VehicleLight_flags = 0x34;  // vehicle_light::flags: vehicle_light::vehicle_light_flags
+inline uint32_t VehicleLightFlags_isBroken = 0x1;  // vehicle_light::vehicle_light_flags::is_broken: bool:1@1, in bits (byte offset x 8 + bit)
+inline uint32_t VehicleLightFlags_broken = 0x2;  // vehicle_light::vehicle_light_flags::broken: bool:1@2, in bits (byte offset x 8 + bit)
+inline uint32_t MeshLight_onTags = 0x60;  // vehicle_mesh_light::on_mesh_tags: mesh_tags
+inline uint32_t MeshTags_num = 0x0;  // mesh_tags::m_num_tags: int
 }  // namespace off
 
 // Every value above in each build, in the order of kBuilds.
@@ -344,6 +369,8 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::rl_renderer__set_light, {0x000F2AB0, 0x000F2B50}},
     {&rva::rl_scene_renderer__render_lighting_passes, {0x0014DB40, 0x0014DC00}},
     {&rva::set_detail_page, {0x00502440, 0x005024F0}},
+    {&rva::vehicle_effects_process_lights, {0x0077D560, 0x0077D960}},
+    {&rva::vehicle__get_tag_world_coords, {0x00765090, 0x00765480}},
     {&rva::display_menu_enter, {0x0050F670, 0x0050F800}},
     {&rva::display_hint_callback, {0x00501FD0, 0x00502080}},
     {&rva::changes_made, {0x004AFAA0, 0x004AFAA0}},
@@ -547,6 +574,29 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::Light_attenuationStart, {0xDC, 0xDC}},
     {&off::Light_hotspotSize, {0xE8, 0xE8}},
     {&off::Light_hotspotFalloffSize, {0xE4, 0xE4}},
+    {&off::Object_flags, {0x54, 0x54}},
+    {&off::ObjectFlags_dontUseMe, {0x17, 0x17}},
+    {&off::Vehicle_rdd, {0x9C, 0x9C}},
+    {&off::VehicleRdd_data, {0x0, 0x0}},
+    {&off::VehicleRdd_loaded, {0x3470, 0x3470}},
+    {&off::Vehicle_flags, {0x3F24, 0x3F24}},
+    {&off::VehicleFlags_engineRunning, {0xD, 0xD}},
+    {&off::VehicleFlags_headlightsOn, {0x2D, 0x2D}},
+    {&off::VehicleData_numComponents, {0x4, 0x4}},
+    {&off::VehicleData_components, {0x8, 0x8}},
+    {&off::VehicleData_numLights, {0x2ED8, 0x2ED8}},
+    {&off::VehicleData_lights, {0x2EDC, 0x2EDC}},
+    {&off::VehicleComponent_size, {0xB0, 0xB0}},
+    {&off::VehicleComponent_flags, {0x4C, 0x4C}},
+    {&off::VehicleLight_size, {0x38, 0x38}},
+    {&off::VehicleLight_parent, {0x18, 0x18}},
+    {&off::VehicleLight_meshLight, {0x1C, 0x1C}},
+    {&off::VehicleLight_type, {0x20, 0x20}},
+    {&off::VehicleLight_flags, {0x34, 0x34}},
+    {&off::VehicleLightFlags_isBroken, {0x1, 0x1}},
+    {&off::VehicleLightFlags_broken, {0x2, 0x2}},
+    {&off::MeshLight_onTags, {0x60, 0x60}},
+    {&off::MeshTags_num, {0x0, 0x0}},
 };
 
 // Code size of each function above (call-site range checks: return address - rva < size).
@@ -604,6 +654,8 @@ inline uint32_t ShaderLibrary_lookup = 88;
 inline uint32_t game_render_get_TOD_light = 33;
 inline uint32_t rl_renderer__set_light = 330;
 inline uint32_t rl_scene_renderer__render_lighting_passes = 1121;
+inline uint32_t vehicle_effects_process_lights = 1692;
+inline uint32_t vehicle__get_tag_world_coords = 223;
 inline uint32_t set_detail_page = 1245;
 inline uint32_t display_menu_enter = 500;
 inline uint32_t display_hint_callback = 389;
