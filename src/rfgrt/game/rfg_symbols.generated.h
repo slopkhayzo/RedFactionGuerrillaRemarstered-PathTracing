@@ -94,6 +94,7 @@ inline uint32_t Main_menu_auto_catch_done = 0x02802571;  // Steam 0x02803571; bo
 inline uint32_t Num_saved_games = 0x0280711C;  // Steam 0x0280811C; int
 inline uint32_t Game_paused_count = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): volatile int
 inline uint32_t game_time_of_day_get_skybox_tod_colors = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): void __cdecl(rl_color_float*)
+inline uint32_t Current_blend = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): TOD_blend_info
 inline uint32_t Update_list_uisave = 0x0280710B;  // Steam 0x02808128; bool
 inline uint32_t Directory_cache_loaded = 0x021328DF;  // Steam 0x021338DF; bool
 inline uint32_t Main_menu_loading_options = 0x02802578;  // Steam 0x02803578; bool
@@ -137,6 +138,7 @@ inline uint32_t Localization_hash = 0x0287EC90;  // Steam 0x0287FC90; data_hash_
 
 // Struct member offsets and struct sizes in the running build (the 32-bit builds share theirs).
 namespace off {
+inline uint32_t TodBlend_valid = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): TOD_blend_info::blend_valid: bool
 inline uint32_t WcOptions_mode = 0x0;  // wrecking_crew_options::mode: enum wrecking_crew_modes
 inline uint32_t WcOptions_map_index = 0x8;  // wrecking_crew_options::map_index: int
 inline uint32_t WcShellInfo_state = 0x0;  // wc_shell_info::state: enum wc_menu_states
@@ -387,6 +389,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Num_saved_games, {0x0280711C, 0x0280811C}},
     {&rva::Game_paused_count, {0x0, 0x0}},
     {&rva::game_time_of_day_get_skybox_tod_colors, {0x0, 0x0}},
+    {&rva::Current_blend, {0x0, 0x0}},
     {&rva::Update_list_uisave, {0x0280710B, 0x02808128}},
     {&rva::Directory_cache_loaded, {0x021328DF, 0x021338DF}},
     {&rva::Main_menu_loading_options, {0x02802578, 0x02803578}},
@@ -426,6 +429,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Menu_handle_doptions, {0x0126320C, 0x0126420C}},
     {&rva::Doc_handle_main, {0x012621AC, 0x012631AC}},
     {&rva::Localization_hash, {0x0287EC90, 0x0287FC90}},
+    {&off::TodBlend_valid, {0x0, 0x0}},
     {&off::WcOptions_mode, {0x0, 0x0}},
     {&off::WcOptions_map_index, {0x8, 0x8}},
     {&off::WcShellInfo_state, {0x0, 0x0}},

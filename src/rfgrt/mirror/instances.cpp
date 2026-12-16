@@ -295,6 +295,11 @@ std::string shaders_described(const std::unordered_map<uint32_t, uint64_t>& coun
 void fill_sky(rfgrt_frame::SlotHeader* h) {
     h->sky_valid = 0;
     if (!rfg::rva::game_time_of_day_get_skybox_tod_colors) return;  // a retail build: not found by name
+    // Only while the time of day's blend is set (Current_blend's blend_valid): before a level's time of day is set and
+    // after it is freed its four sources are null, and the game's function reads through them. The __try below caught
+    // that, but the game's crash log (a vectored handler, ahead of it) wrote each one down as a crash. The __try stays
+    // for the moment the time of day is freed while this thread reads it.
+    if (rfg::rva::Current_blend && !rfg::global<uint8_t>(rfg::rva::Current_blend + rfg::off::TodBlend_valid)) return;
     using Get = void(__cdecl*)(float*);
     float c[40];
     __try {
