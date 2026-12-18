@@ -155,6 +155,9 @@ struct Config {
     // over (fewer: a flash lights the fog while it lasts, the light follows a moving lamp; more: smoother); 0: as
     // Fog.History
     int fog_lights_history = 0;
+    // OpenRFG (VOM) Fog.Lights: how much the lamps, the headlights, the fires and the flashes light the fog (the emitters
+    // and the traced lights); 1 as traced, up to 10; 0 none
+    double fog_lights = 1.0;
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)

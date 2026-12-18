@@ -2322,14 +2322,11 @@ int run(const RunParams& p) {
                             const uint32_t count = h && h->emitter_count <= rfgrt_frame::kMaxEmitters ? h->emitter_count : 0u;
                             uint32_t grey = 0u;  // OpenRFG64: GI.EmitterSaturation (gi_trace.hlsl emitter_head.y)
                             if (h) memcpy(&grey, &h->emitter_grey, sizeof(grey));
-                            // OpenRFG (VOM): z, how much the emitters light the fog (emitters.hlsli emitter_light_air;
-                            // RFGRT_FOG_LOCALLIGHT, 1 as traced, 0 none)
-                            static const float fogLocal = [] {
-                                char v[32] = {};
-                                const DWORD n = GetEnvironmentVariableA("RFGRT_FOG_LOCALLIGHT", v, sizeof(v));
-                                const float f = n > 0 && n < sizeof(v) ? float(atof(v)) : 1.0f;
-                                return std::isfinite(f) && f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
-                            }();
+                            // OpenRFG (VOM): z, how much the emitters and the lights light the fog (emitters.hlsli
+                            // emitter_light_air; Fog.Lights, 1 as traced, 0 none)
+                            const float fogLocal = std::isfinite(b->fog_lights) && b->fog_lights > 0.0f
+                                                       ? (b->fog_lights < 100.0f ? b->fog_lights : 100.0f)
+                                                       : 0.0f;
                             uint32_t fogLocalBits = 0u;
                             memcpy(&fogLocalBits, &fogLocal, sizeof(fogLocalBits));
                             // OpenRFG (VOM) w: the game's lights path traced (Lights.PathTraced), after the sky dome
