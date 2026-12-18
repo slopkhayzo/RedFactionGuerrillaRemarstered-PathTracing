@@ -2368,9 +2368,12 @@ int run(const RunParams& p) {
                             // OpenRFG (VOM): then the fog's row (emitters.hlsli emitter_fog): x Fog.Bounce
                             constexpr size_t kFogRowAt = kLightsAt + sizeof(rfgrt_frame::TracedLight) * rfgrt_frame::kMaxTracedLights;
                             static_assert(kFogRowAt % 16 == 0 && kFogRowAt + 16 <= kEmitterCbBytes, "emitter cb: the fog's row");
-                            // (y Fog.LightsSurfaces, z the grid the GI's rays read: gi_trace.hlsl fog_along)
+                            // (y Fog.LightsSurfaces, z the grid the GI's rays read: gi_trace.hlsl fog_along; w the least
+                            // share of a frame in the fog's light from the emitters and the lights, 1 / Fog.LightsHistory,
+                            // 0 as the rest: fog_inject.hlsl)
                             const float fogRow[4] = {std::isfinite(b->fog_bounce) && b->fog_bounce > 0.0f ? b->fog_bounce : 0.0f,
-                                                     fogToGi ? b->fog_lights_surfaces : 0.0f, fogToGi ? float(1 - fogOut) : -1.0f, 0.0f};
+                                                     fogToGi ? b->fog_lights_surfaces : 0.0f, fogToGi ? float(1 - fogOut) : -1.0f,
+                                                     b->fog_lights_history > 0 ? 1.0f / float(b->fog_lights_history) : 0.0f};
                             memcpy(ec + kFogRowAt, fogRow, sizeof(fogRow));
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }

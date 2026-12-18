@@ -8,9 +8,11 @@ SamplerState linear_clamp : register(s0);
 uint3 froxel_count() { return uint3(uint(fog3.x), uint(fog3.y), uint(fog2.w)); }
 
 // OpenRFG64: fog_vis holds grids one after the other in depth (kVisGrids n slices): the froxels' light (grid 0), then
-// the share of their sky rays that met something within kRoof (grid 1: the indoor dust's gate), OpenRFG (VOM) then the
-// emitters' light they scatter toward the camera (grid 2, rgb: emitters.hlsli emitter_light_air), the traced lights'
-// and the surfaces' around (Fog.Bounce: fog_inject.hlsl bounce_air) with it. The texture
+// the share of their sky rays that met something within kRoof (grid 1, x: the indoor dust's gate) and, OpenRFG (VOM),
+// the light the surfaces around send into them, scattered toward the camera (grid 1, yzw: Fog.Bounce, fog_inject.hlsl
+// bounce_air), then the emitters' and the traced lights' light they scatter toward the camera (grid 2, rgb:
+// emitters.hlsli emitter_light_air; averaged over its own frames, Fog.LightsHistory). The froxel's coloured light is
+// grid 2's rgb plus grid 1's yzw. The texture
 // coordinate in depth for slice coordinate s (0 to n) of grid g, kept within the grid's own texel centres so that
 // filtering never reads another (as the clamp sampler at the ends).
 static const uint kVisGrids = 3;

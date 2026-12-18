@@ -33,7 +33,7 @@ static const float kDustMost = 0.25;     // the most of the light the dust takes
 // scattering's 1/(4 pi) over a matt surface's 1/pi
 static const float kFogLocalLight = 0.25;
 
-// grid g of fog_vis (0: the light, 1: the near-roof share: fog_common.hlsli)
+// grid g of fog_vis (0: the light, 1: the near-roof share and the surfaces' light, 2: the lights': fog_model.hlsli)
 float4 vis_grid(uint3 id, uint3 n, uint g) {
     if (fog4.y == 0.0) return fog_vis[uint3(id.xy, id.z + g * n.z)];
     const float2 texel = 1.0 / float2(n.xy);
@@ -66,11 +66,13 @@ void main(uint3 id : SV_DispatchThreadID) {
         const float2 v = vis_at(uint3(id.xy, k), n);
         const float m = fog_light(v.x, v.y, dir);
         s += m * max(before - t, 0.0);
-        local += vis_grid(uint3(id.xy, k), n, 2).rgb * (kFogLocalLight * max(before - t, 0.0));
+        // (the emitters' and the lights' light, grid 2, and the surfaces', grid 1's yzw: fog_model.hlsli)
+        const float4 g1 = vis_grid(uint3(id.xy, k), n, 1);
+        local += (vis_grid(uint3(id.xy, k), n, 2).rgb + g1.yzw) * (kFogLocalLight * max(before - t, 0.0));
         before = t;
         const float z0 = k == 0 ? 0.0 : slice_depth(float(k));
         if (probe.z > 0.0 && z0 < kDustFar && dustT > 1.0 - kDustMost) {
-            const float roofed = smoothstep(kDustRoofFrom, kDustRoofAll, vis_grid(uint3(id.xy, k), n, 1).x);
+            const float roofed = smoothstep(kDustRoofFrom, kDustRoofAll, g1.x);
             const float indoor = roofed * smoothstep(kDustSkyOpen, kDustSkyShut, v.y);
             const float z1 = slice_depth(float(k + 1));
             const float near = 1.0 - smoothstep(kDustNear, kDustFar, 0.5 * (z0 + z1));

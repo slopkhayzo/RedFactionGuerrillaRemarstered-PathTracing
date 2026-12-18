@@ -17,7 +17,8 @@ cbuffer Emitters : register(b2) {
     float4 traced_light[128];
     // OpenRFG (VOM): x Fog.Bounce, the light of the surfaces around in the fog (fog_inject.hlsl bounce_air); y
     // Fog.LightsSurfaces, the fog's light on the surfaces around (gi_trace.hlsl fog_along), z the fog grid it reads (0, 1;
-    // below 0 none)
+    // below 0 none); w the least share of a frame's samples in the fog's light from the emitters and the lights
+    // (1 / Fog.LightsHistory; 0: as the rest, Fog.History)
     float4 emitter_fog;
 };
 

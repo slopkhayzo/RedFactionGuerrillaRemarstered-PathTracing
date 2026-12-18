@@ -151,6 +151,10 @@ struct Config {
     // OpenRFG (VOM) Fog.LightsSurfaces: how much the fog's light lights the surfaces around it (a sunlit shaft the floor
     // and the walls beside it); 0 none, 1 as traced
     double fog_lights_surfaces = 0.0;
+    // OpenRFG (VOM) Fog.LightsHistory: the most frames the light of the emitters and the lights in the fog is averaged
+    // over (fewer: a flash lights the fog while it lasts, the light follows a moving lamp; more: smoother); 0: as
+    // Fog.History
+    int fog_lights_history = 0;
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)

@@ -102,7 +102,7 @@ float3 fog_along(float3 o, float3 d, float tend, float jitter) {
         const float dens = fog.x * exp(-hx) * (tauCam < fog.z ? fog.w : 1.0);
         const float ts = exp2(-dens * step);
         const float2 vis = fog_grid(uv, s, n.z, 0u).xy;
-        const float3 loc = max(fog_grid(uv, s, n.z, 2u).rgb, 0.0);
+        const float3 loc = max(fog_grid(uv, s, n.z, 2u).rgb + fog_grid(uv, s, n.z, 1u).yzw, 0.0);  // (fog_model.hlsli)
         l += (t * (1.0 - ts)) * (fog_color.rgb * fog_light(vis.x, vis.y, d) + kFogLocalLightGi * loc);
         t *= ts;
     }
