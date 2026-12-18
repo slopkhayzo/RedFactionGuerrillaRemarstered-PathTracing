@@ -1,0 +1,41 @@
+#pragma once
+// Particles.Lights: in a game whose renderer gives the path tracer no light of its particles (rfg.exe and OpenRFG64; VOM's
+// renderer pushes its own, rl_particle_renderer.cpp), the plugin makes them from where the game draws them: each glowing
+// emitter and each corona lights the rays and the fog, with shadows, through the emitters' list (render/emitters.h).
+//
+// An emitter, as rl_particle_renderer::render draws it (the hook render/sky_particles.cpp places): the particles the game
+// draws (at most 499 a frame), at most kSamples of them read, spread over all of them. A particle's light is its colour
+// (gamma-encoded: squared) x its alpha x its size^2 x how much of it is added light: all of it with an additive material;
+// with another, its additive key's share (the game blends it from alpha-blended at 0 to added at 1), none up to 0.3
+// (smoke and dust), all from 0.7, smoothly between, so a key that changes along a particle's life fades its light. An
+// iterative particle has its own colour, size and key; a parametric one is animated by the shader, the instance's
+// mid-life keys stand for all of them. One light for the emitter: at the light-weighted middle of its particles (in the
+// emitter's local space moved into the world when it emits there), as big as the ball they fill (their spread, the
+// sprites' own size), its colour their sum x the effect's opacity and its tint as the game applies it (by the emitter's
+// share of it), reaching as far as it is bright. No light from subtractive, distortion and always-on-top particles, and
+// none from those drawn with the sky (Particles.WithSkyEffects). An emitter drawn with no particle left is switched off
+// at once (its light is not held).
+// A corona (rl_particle_renderer::render's other overload): at its place, its start colour (squared) x its alpha x its
+// intensity x its opacity, about a tenth of its glow's size, its texture's hue; not the infinite-depth ones (the sun's
+// glare and lens flares).
+// An effect lit that way (a corona, or an emitter whose particles are mostly added light) keeps its own lights off
+// (vfx_effect::update_dynamic_lights): an explosion or a fire was lit twice, the second time by its template's light.
+#include <cstdint>
+
+struct Config;
+
+namespace particle_lights {
+
+// After emitters::install: the coronas' and the effects' lights' hooks. The particles' own come from sky_particles'
+// hook on the particle renderer (wants_particles); false when there is nothing to light.
+bool install(const Config& cfg);
+// Whether the particle renderer's hook should be placed for the particles' light.
+bool wants_particles();
+// sky_particles could not place the particle renderer's hook: no particle lights (the coronas' stay).
+void particles_lost();
+// The particle renderer's hook, before the game draws an emitter (rl_renderable_particles_instance) outside its
+// distortion pass: its light.
+void particles(void* instance);
+void report(bool at_exit);
+
+}  // namespace particle_lights

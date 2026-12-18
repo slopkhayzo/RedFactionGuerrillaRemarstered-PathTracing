@@ -77,6 +77,9 @@ inline uint32_t rl_scene_renderer__render_lighting_passes = 0x0014DB40;  // Stea
 inline uint32_t set_detail_page = 0x00502440;  // Steam 0x005024F0; set_detail_page, 1245 bytes: void __cdecl(enum detail_option_pages)
 inline uint32_t vehicle_effects_process_lights = 0x0077D560;  // Steam 0x0077D960; vehicle_effects_process_lights, 1692 bytes: void __cdecl(vehicle*)
 inline uint32_t vehicle__get_tag_world_coords = 0x00765090;  // Steam 0x00765480; vehicle::get_tag_world_coords, 223 bytes: bool __thiscall vehicle::(int, vector*, matrix*, vector*, matrix*)
+inline uint32_t rl_particle_renderer__render_corona = 0x0012B1C0;  // Steam 0x0012B280; rl_particle_renderer::render, 50 bytes: void __thiscall rl_particle_renderer::(rl_renderer*, rl_camera*, rl_corona_instance*)
+inline uint32_t vfx_effect__update_dynamic_lights = 0x008A3B10;  // Steam 0x008A3E60; vfx_effect::update_dynamic_lights, 1589 bytes: void __thiscall vfx_effect::()
+inline uint32_t rl_light__set_is_visible = 0x003C01A0;  // Steam 0x003C0220; rl_light::set_is_visible, 30 bytes: void __thiscall rl_light::(bool)
 inline uint32_t display_menu_enter = 0x0050F670;  // Steam 0x0050F800; display_menu_enter, 500 bytes: void __cdecl(enum game_state)
 inline uint32_t display_hint_callback = 0x00501FD0;  // Steam 0x00502080; display_hint_callback, 389 bytes: void __cdecl(enum hint_type)
 inline uint32_t changes_made = 0x004AFAA0;  // Steam 0x004AFAA0; changes_made, 119 bytes: bool __cdecl()
@@ -310,6 +313,48 @@ inline uint32_t VehicleLightFlags_isBroken = 0x1;  // vehicle_light::vehicle_lig
 inline uint32_t VehicleLightFlags_broken = 0x2;  // vehicle_light::vehicle_light_flags::broken: bool:1@2, in bits (byte offset x 8 + bit)
 inline uint32_t MeshLight_onTags = 0x60;  // vehicle_mesh_light::on_mesh_tags: mesh_tags
 inline uint32_t MeshTags_num = 0x0;  // mesh_tags::m_num_tags: int
+inline uint32_t Particles_flags = 0x8;  // rl_renderable_particles::m_flags: uint
+inline uint32_t Particles_colorCorrection = 0x1C;  // rl_renderable_particles::m_color_correction_matrix_p: matrix*
+inline uint32_t Particles_tintShare = 0x28;  // rl_renderable_particles::m_effect_material_percent: float
+inline uint32_t ParticlesInstance_tint = 0x20;  // rl_renderable_particles_instance::m_effect_material_tint: rl_color_float
+inline uint32_t ParticlesInstance_constants = 0x30;  // rl_renderable_particles_instance::m_parametric_constant_data_p: rl_renderable_particles_instance::parametric_constant_data*
+inline uint32_t ParticlesInstance_iterative = 0x34;  // rl_renderable_particles_instance::m_particle_iterative_list: pool_list<rl_particle_iterative>
+inline uint32_t ParticlesInstance_parametric = 0x4C;  // rl_renderable_particles_instance::m_particle_parametric_list: pool_list<rl_particle_parametric>
+inline uint32_t ParticlesInstance_emissionPosition = 0x68;  // rl_renderable_particles_instance::m_local_emission_position: vector
+inline uint32_t ParticlesInstance_emissionRotation = 0x74;  // rl_renderable_particles_instance::m_local_emission_rotation: matrix
+inline uint32_t ParticlesInstance_opacity = 0xD0;  // rl_renderable_particles_instance::m_opacity: float
+inline uint32_t ParticleList_data = 0x4;  // pool_list<rl_particle_iterative>::elt: rl_particle_iterative*
+inline uint32_t ParticleList_count = 0xC;  // pool_list<rl_particle_iterative>::num: int
+inline uint32_t ParticleIterative_size = 0x80;  // sizeof(rl_particle_iterative)
+inline uint32_t ParticleParametric_size = 0x40;  // sizeof(rl_particle_parametric)
+inline uint32_t Particle_position = 0x0;  // rl_particle_iterative::position: vector
+inline uint32_t ParticleIterative_color = 0x40;  // rl_particle_iterative::current_color: rl_color_float
+inline uint32_t ParticleIterative_currentSize = 0x58;  // rl_particle_iterative::current_size: float
+inline uint32_t ParticleIterative_additiveKey = 0x60;  // rl_particle_iterative::current_additive_key: float
+inline uint32_t ParticleConstants_colorMid = 0x10;  // rl_renderable_particles_instance::parametric_constant_data::m_color_mid_A: rl_color_float
+inline uint32_t ParticleConstants_sizeMid = 0x98;  // rl_renderable_particles_instance::parametric_constant_data::m_size_mid_A: float
+inline uint32_t ParticleConstants_additiveKeyMid = 0x9C;  // rl_renderable_particles_instance::parametric_constant_data::m_additive_key_mid_A: float
+inline uint32_t ParticleConstants_localSpace = 0xD4;  // rl_renderable_particles_instance::parametric_constant_data::m_is_local_space: float
+inline uint32_t Corona_position = 0x14;  // rl_corona_instance::m_position: vector
+inline uint32_t Corona_colorStart = 0x44;  // rl_corona_instance::m_color_start: rl_color_float
+inline uint32_t Corona_radiusStart = 0x6C;  // rl_corona_instance::m_radius_start: float
+inline uint32_t Corona_intensityScale = 0x8C;  // rl_corona_instance::m_intensity_scale: float
+inline uint32_t Corona_infiniteDepth = 0xB4;  // rl_corona_instance::m_infinite_depth: bool
+inline uint32_t Corona_texture = 0xBC;  // rl_corona_instance::m_texture_handle: int
+inline uint32_t Corona_opacity = 0x114;  // rl_corona_instance::m_opacity: float
+inline uint32_t VfxEffect_template = 0x50;  // vfx_effect::m_effect_template_p: vfx_effect_template*
+inline uint32_t VfxEffect_lights = 0xB8;  // vfx_effect::m_lights: linked_list_p<rl_light>
+inline uint32_t LightLinks_head = 0x0;  // linked_list_p<rl_light>::m_head_p: rl_light*
+inline uint32_t Light_next = 0xC4;  // rl_light::next: rl_light*
+inline uint32_t VfxData_numLights = 0x60;  // vfx_effect_template::vfx_data::num_lights: int
+inline uint32_t VfxData_numCoronas = 0x80;  // vfx_effect_template::vfx_data::num_coronas: int
+inline uint32_t VfxEmitter_isIterative = 0x40;  // vfx_effect_template::emitter::is_iterative: bool
+inline uint32_t VfxEmitter_alwaysOnTop = 0x44;  // vfx_effect_template::emitter::is_always_on_top: bool
+inline uint32_t VfxEmitter_useAdditiveKey = 0x13C;  // vfx_effect_template::emitter::use_additive_key_value: bool
+inline uint32_t VfxEmitter_additiveKeyStart = 0x140;  // vfx_effect_template::emitter::additive_key_start: float
+inline uint32_t VfxEmitter_additiveKeyMidA = 0x150;  // vfx_effect_template::emitter::additive_key_mid_A: float
+inline uint32_t VfxEmitter_additiveKeyMidB = 0x158;  // vfx_effect_template::emitter::additive_key_mid_B: float
+inline uint32_t VfxEmitter_additiveKeyEnd = 0x148;  // vfx_effect_template::emitter::additive_key_end: float
 }  // namespace off
 
 // Every value above in each build, in the order of kBuilds.
@@ -373,6 +418,9 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::set_detail_page, {0x00502440, 0x005024F0}},
     {&rva::vehicle_effects_process_lights, {0x0077D560, 0x0077D960}},
     {&rva::vehicle__get_tag_world_coords, {0x00765090, 0x00765480}},
+    {&rva::rl_particle_renderer__render_corona, {0x0012B1C0, 0x0012B280}},
+    {&rva::vfx_effect__update_dynamic_lights, {0x008A3B10, 0x008A3E60}},
+    {&rva::rl_light__set_is_visible, {0x003C01A0, 0x003C0220}},
     {&rva::display_menu_enter, {0x0050F670, 0x0050F800}},
     {&rva::display_hint_callback, {0x00501FD0, 0x00502080}},
     {&rva::changes_made, {0x004AFAA0, 0x004AFAA0}},
@@ -601,6 +649,48 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::VehicleLightFlags_broken, {0x2, 0x2}},
     {&off::MeshLight_onTags, {0x60, 0x60}},
     {&off::MeshTags_num, {0x0, 0x0}},
+    {&off::Particles_flags, {0x8, 0x8}},
+    {&off::Particles_colorCorrection, {0x1C, 0x1C}},
+    {&off::Particles_tintShare, {0x28, 0x28}},
+    {&off::ParticlesInstance_tint, {0x20, 0x20}},
+    {&off::ParticlesInstance_constants, {0x30, 0x30}},
+    {&off::ParticlesInstance_iterative, {0x34, 0x34}},
+    {&off::ParticlesInstance_parametric, {0x4C, 0x4C}},
+    {&off::ParticlesInstance_emissionPosition, {0x68, 0x68}},
+    {&off::ParticlesInstance_emissionRotation, {0x74, 0x74}},
+    {&off::ParticlesInstance_opacity, {0xD0, 0xD0}},
+    {&off::ParticleList_data, {0x4, 0x4}},
+    {&off::ParticleList_count, {0xC, 0xC}},
+    {&off::ParticleIterative_size, {0x80, 0x80}},
+    {&off::ParticleParametric_size, {0x40, 0x40}},
+    {&off::Particle_position, {0x0, 0x0}},
+    {&off::ParticleIterative_color, {0x40, 0x40}},
+    {&off::ParticleIterative_currentSize, {0x58, 0x58}},
+    {&off::ParticleIterative_additiveKey, {0x60, 0x60}},
+    {&off::ParticleConstants_colorMid, {0x10, 0x10}},
+    {&off::ParticleConstants_sizeMid, {0x98, 0x98}},
+    {&off::ParticleConstants_additiveKeyMid, {0x9C, 0x9C}},
+    {&off::ParticleConstants_localSpace, {0xD4, 0xD4}},
+    {&off::Corona_position, {0x14, 0x14}},
+    {&off::Corona_colorStart, {0x44, 0x44}},
+    {&off::Corona_radiusStart, {0x6C, 0x6C}},
+    {&off::Corona_intensityScale, {0x8C, 0x8C}},
+    {&off::Corona_infiniteDepth, {0xB4, 0xB4}},
+    {&off::Corona_texture, {0xBC, 0xBC}},
+    {&off::Corona_opacity, {0x114, 0x114}},
+    {&off::VfxEffect_template, {0x50, 0x50}},
+    {&off::VfxEffect_lights, {0xB8, 0xB8}},
+    {&off::LightLinks_head, {0x0, 0x0}},
+    {&off::Light_next, {0xC4, 0xC4}},
+    {&off::VfxData_numLights, {0x60, 0x60}},
+    {&off::VfxData_numCoronas, {0x80, 0x80}},
+    {&off::VfxEmitter_isIterative, {0x40, 0x40}},
+    {&off::VfxEmitter_alwaysOnTop, {0x44, 0x44}},
+    {&off::VfxEmitter_useAdditiveKey, {0x13C, 0x13C}},
+    {&off::VfxEmitter_additiveKeyStart, {0x140, 0x140}},
+    {&off::VfxEmitter_additiveKeyMidA, {0x150, 0x150}},
+    {&off::VfxEmitter_additiveKeyMidB, {0x158, 0x158}},
+    {&off::VfxEmitter_additiveKeyEnd, {0x148, 0x148}},
 };
 
 // Code size of each function above (call-site range checks: return address - rva < size).
@@ -660,6 +750,9 @@ inline uint32_t rl_renderer__set_light = 330;
 inline uint32_t rl_scene_renderer__render_lighting_passes = 1121;
 inline uint32_t vehicle_effects_process_lights = 1692;
 inline uint32_t vehicle__get_tag_world_coords = 223;
+inline uint32_t rl_particle_renderer__render_corona = 50;
+inline uint32_t vfx_effect__update_dynamic_lights = 1589;
+inline uint32_t rl_light__set_is_visible = 30;
 inline uint32_t set_detail_page = 1245;
 inline uint32_t display_menu_enter = 500;
 inline uint32_t display_hint_callback = 389;

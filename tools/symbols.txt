@@ -345,6 +345,58 @@ bit vehicle_light::vehicle_light_flags::broken as VehicleLightFlags_broken
 field vehicle_mesh_light::on_mesh_tags as MeshLight_onTags
 field mesh_tags::m_num_tags as MeshTags_num
 
+# Particles.Lights (render/particle_lights.h): in a game that pushes no emitters itself (rfg.exe, OpenRFG64; VOM's renderer
+# does), the glowing particles and the coronas light the path tracer's rays, from where the game draws them (the
+# particles' rl_particle_renderer::render above, the coronas' overload): an emitter's particles where they are (an
+# iterative one's own colour, size and additive key; a parametric one's the instance's mid-life keys), in its local space
+# when it emits there; a corona's place, colour, intensity, opacity, size and texture. An effect lit that way keeps its own
+# lights off (vfx_effect::update_dynamic_lights): its template's corona count and lights, its emitters' kind and keys.
+fn rl_particle_renderer::render @0012B1C0 as rl_particle_renderer__render_corona
+field rl_renderable_particles::m_flags as Particles_flags
+field rl_renderable_particles::m_color_correction_matrix_p as Particles_colorCorrection
+field rl_renderable_particles::m_effect_material_percent as Particles_tintShare
+field rl_renderable_particles_instance::m_effect_material_tint as ParticlesInstance_tint
+field rl_renderable_particles_instance::m_parametric_constant_data_p as ParticlesInstance_constants
+field rl_renderable_particles_instance::m_particle_iterative_list as ParticlesInstance_iterative
+field rl_renderable_particles_instance::m_particle_parametric_list as ParticlesInstance_parametric
+field rl_renderable_particles_instance::m_local_emission_position as ParticlesInstance_emissionPosition
+field rl_renderable_particles_instance::m_local_emission_rotation as ParticlesInstance_emissionRotation
+field rl_renderable_particles_instance::m_opacity as ParticlesInstance_opacity
+field pool_list<rl_particle_iterative>::elt as ParticleList_data
+field pool_list<rl_particle_iterative>::num as ParticleList_count
+size rl_particle_iterative as ParticleIterative_size
+size rl_particle_parametric as ParticleParametric_size
+field rl_particle_iterative::position as Particle_position
+field rl_particle_iterative::current_color as ParticleIterative_color
+field rl_particle_iterative::current_size as ParticleIterative_currentSize
+field rl_particle_iterative::current_additive_key as ParticleIterative_additiveKey
+field rl_renderable_particles_instance::parametric_constant_data::m_color_mid_A as ParticleConstants_colorMid
+field rl_renderable_particles_instance::parametric_constant_data::m_size_mid_A as ParticleConstants_sizeMid
+field rl_renderable_particles_instance::parametric_constant_data::m_additive_key_mid_A as ParticleConstants_additiveKeyMid
+field rl_renderable_particles_instance::parametric_constant_data::m_is_local_space as ParticleConstants_localSpace
+field rl_corona_instance::m_position as Corona_position
+field rl_corona_instance::m_color_start as Corona_colorStart
+field rl_corona_instance::m_radius_start as Corona_radiusStart
+field rl_corona_instance::m_intensity_scale as Corona_intensityScale
+field rl_corona_instance::m_infinite_depth as Corona_infiniteDepth
+field rl_corona_instance::m_texture_handle as Corona_texture
+field rl_corona_instance::m_opacity as Corona_opacity
+fn vfx_effect::update_dynamic_lights
+fn rl_light::set_is_visible
+field vfx_effect::m_effect_template_p as VfxEffect_template
+field vfx_effect::m_lights as VfxEffect_lights
+field linked_list_p<rl_light>::m_head_p as LightLinks_head
+field rl_light::next as Light_next
+field vfx_effect_template::vfx_data::num_lights as VfxData_numLights
+field vfx_effect_template::vfx_data::num_coronas as VfxData_numCoronas
+field vfx_effect_template::emitter::is_iterative as VfxEmitter_isIterative
+field vfx_effect_template::emitter::is_always_on_top as VfxEmitter_alwaysOnTop
+field vfx_effect_template::emitter::use_additive_key_value as VfxEmitter_useAdditiveKey
+field vfx_effect_template::emitter::additive_key_start as VfxEmitter_additiveKeyStart
+field vfx_effect_template::emitter::additive_key_mid_A as VfxEmitter_additiveKeyMidA
+field vfx_effect_template::emitter::additive_key_mid_B as VfxEmitter_additiveKeyMidB
+field vfx_effect_template::emitter::additive_key_end as VfxEmitter_additiveKeyEnd
+
 # the display menu's rows for the plugin's settings (menu/display_rows.h): set_detail_page makes a page's menu (the
 # general page's rows through display_info_update_menu), display_menu_enter opens the display menu, display_hint_callback
 # takes its accept, back and defaults, and changes_made tells back whether to ask first. The rows' captions go into the

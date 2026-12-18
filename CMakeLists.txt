@@ -166,6 +166,7 @@ add_library(rfgrt SHARED
     src/rfgrt/render/gi.cpp
     src/rfgrt/render/headlights.cpp
     src/rfgrt/render/lights.cpp
+    src/rfgrt/render/particle_lights.cpp
     src/rfgrt/render/sky_particles.cpp
     src/rfgrt/render/emitters.cpp
     src/rfgrt/menu/display_rows.cpp

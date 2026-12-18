@@ -171,6 +171,12 @@ struct Config {
     // the effects (the start of their names, comma separated) whose particles are drawn with the sky too: the wind's
     // gusts and dust devils (env_gust_a/b, env_gust_devil_a), which drift through walls; empty: none
     std::string particles_with_sky_effects = "env_gust,env_dust_camera";
+    // Particles.Lights: in a game whose renderer pushes no emitters itself (rfg.exe, OpenRFG64; VOM's does), the glowing
+    // particles and the coronas light the path tracer's rays and its fog, with shadows (render/particle_lights.h; with
+    // GI.Emitters), and an effect lit that way keeps its own lights off; false: none. Particles.LightBrightness: their
+    // light's scale (1: as bright as VOM's).
+    bool particles_lights = true;
+    double particles_light_brightness = 1.0;
 
     // [Reflections] path-traced reflections in place of the lit shaders' specular ambient (with the core, Host.Mode=3)
     bool refl_enabled = false;

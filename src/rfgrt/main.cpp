@@ -30,6 +30,7 @@
 #include "render/lights.h"
 #include "render/seam.h"
 #include "render/emitters.h"
+#include "render/particle_lights.h"
 #include "render/sky_particles.h"
 #include "rt/link.h"
 #include "test/automation.h"
@@ -207,8 +208,9 @@ void init() {
                                                                         : "stay the game's (every hit a plain grey)");
     if (!lights::install(cfg)) LOG("lights hooks failed: no shadows for the dynamic lights");
     if (!gi::install(cfg)) LOG("gi hooks failed: no global illumination");
-    sky_particles::install(cfg);  // logs its own outcome
-    emitters::install(cfg);       // OpenRFG64: glowing particles, coronas and meshes light the rays (logs its own)
+    emitters::install(cfg);         // OpenRFG64: glowing particles, coronas and meshes light the rays (logs its own)
+    particle_lights::install(cfg);  // the plugins: their particles' and coronas' light (Particles.Lights; logs its own)
+    sky_particles::install(cfg);    // logs its own outcome (its particle renderer's hook gives the particles' light too)
     if (!seam::install(cfg)) {
         LOG("frame seam hooks failed: plugin stays inactive");
         return;

@@ -11,6 +11,7 @@
 #include "core/session.h"
 #include "game/rfg.h"
 #include "hooks/hooks.h"
+#include "render/particle_lights.h"
 
 namespace sky_particles {
 namespace {
@@ -61,6 +62,7 @@ bool __fastcall d_init(RFG_THIS(void*, self)) {
 
 // rl_particle_renderer::render(renderer, camera, instance, lighting_state, is_distortion_pass): one emitter's particles.
 void __fastcall d_render(RFG_THIS(void*, self), void* renderer, void* camera, void* instance, void* lighting, bool distortion) {
+    if (!distortion && instance) particle_lights::particles(instance);  // its light (Particles.Lights), as the game draws it
     if (distortion || !renderer || !instance || !active::on()) return o_render(self, renderer, camera, instance, lighting, distortion);
     auto* renderable = rfg::field<uint8_t*>(instance, rfg::off::ParticlesInstance_renderable);
     auto* material = renderable ? rfg::field<uint8_t*>(renderable, rfg::off::Particles_material) : nullptr;
@@ -97,7 +99,8 @@ bool install(const Config& cfg) {
         if (!p.empty()) g_prefixes.push_back(p);
         at = end + 1;
     }
-    if (!g_on_top && g_prefixes.empty()) return true;
+    const bool lights = particle_lights::wants_particles();  // the particles' light from this hook too (Particles.Lights)
+    if (!g_on_top && g_prefixes.empty() && !lights) return true;
     if (!cfg.host_enabled) {  // path tracing's alone: with Host.Enabled=0 the game's own particles
         LOG("particles: no path tracing (Host.Enabled=0): the wind's particles stay the game's");
         g_on_top = false;
@@ -109,24 +112,27 @@ bool install(const Config& cfg) {
         LOG("particles: this build lacks the particle renderer's names: the wind's particles stay the game's");
         g_on_top = false;
         g_prefixes.clear();
+        particle_lights::particles_lost();
         return false;
     }
     if (!g_prefixes.empty() && (!rfg::rva::vfx_effect_template__init || !rfg::off::VfxEmitter_size ||
                                 !hooks::create_this(rfg::rva::vfx_effect_template__init, &d_init, &o_init, "vfx_effect_template::init"))) {
         LOG("particles: the effect templates' hook failed: Particles.WithSkyEffects left out");
         g_prefixes.clear();
-        if (!g_on_top) return false;
+        if (!g_on_top && !lights) return false;
     }
     if (!hooks::create_this(rfg::rva::rl_particle_renderer__render, &d_render, &o_render, "rl_particle_renderer::render")) {
         LOG("particles: the particle renderer's hook failed: the wind's particles stay the game's");
         g_on_top = false;
         g_prefixes.clear();
+        particle_lights::particles_lost();
         return false;
     }
-    LOG("particles: while path tracing, %s drawn with the sky, behind every world object",
-        g_on_top && !g_prefixes.empty() ? "the always-on-top particles (the camera's wind dust) and Particles.WithSkyEffects' are"
-        : g_on_top                       ? "the always-on-top particles (the camera's wind dust) are"
-                                         : "Particles.WithSkyEffects' particles are");
+    if (g_on_top || !g_prefixes.empty())
+        LOG("particles: while path tracing, %s drawn with the sky, behind every world object",
+            g_on_top && !g_prefixes.empty() ? "the always-on-top particles (the camera's wind dust) and Particles.WithSkyEffects' are"
+            : g_on_top                       ? "the always-on-top particles (the camera's wind dust) are"
+                                             : "Particles.WithSkyEffects' particles are");
     session::add_flush_handler(&report);
     return true;
 }
