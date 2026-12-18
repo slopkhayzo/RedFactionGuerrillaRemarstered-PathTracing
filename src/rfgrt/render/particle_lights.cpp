@@ -113,8 +113,9 @@ void __fastcall d_update_lights(RFG_THIS(void*, self)) {
         if (data && lit_by_particles(data)) {
             uint8_t* first = rfg::field<uint8_t*>(static_cast<uint8_t*>(self) + rfg::off::VfxEffect_lights, rfg::off::LightLinks_head);
             int n = 0;
-            for (uint8_t* light = first; light && n < 64; ++n) {  // (a ring: its last links back to its first)
+            for (uint8_t* light = first; light && n < 64;) {  // (a ring: its last links back to its first)
                 rfg::fn<SetVisibleFn>(rfg::rva::rl_light__set_is_visible)(light, false);
+                ++n;
                 light = rfg::field<uint8_t*>(light, rfg::off::Light_next);
                 if (light == first) break;
             }
