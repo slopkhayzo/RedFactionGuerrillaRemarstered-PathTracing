@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <string>
+#include <vector>
 
 #include "core/active.h"
 #include "core/config.h"
@@ -17,9 +20,11 @@
 namespace particle_lights {
 namespace {
 
-// rl_particle_material_data::flags; render/sky_particles.cpp's tag for the particles drawn with the sky
-constexpr int kAdditive = 0x2, kSubtractive = 0x4, kDistortion = 0x8, kAlwaysOnTop = 0x80, kWithSky = 0x20000000;
-constexpr int kNoLight = kSubtractive | kDistortion | kAlwaysOnTop | kWithSky;
+// rl_particle_material_data::flags; render/sky_particles.cpp's tag for the particles drawn with the sky; ours for the
+// particles of Particles.NoLightEffects' effects (the game uses 0x1-0x400)
+constexpr int kAdditive = 0x2, kSubtractive = 0x4, kDistortion = 0x8, kAlwaysOnTop = 0x80, kWithSky = 0x20000000,
+              kLeftOut = 0x40000000;
+constexpr int kNoLight = kSubtractive | kDistortion | kAlwaysOnTop | kWithSky | kLeftOut;
 // rl_renderable_particles::flags_e
 constexpr uint32_t kLocalSpaceEmission = 0x2, kIterative = 0x8;
 constexpr int kDrawnMost = 499;  // the game draws at most 499 particles of an emitter a frame (rl_particle_renderer::render)
@@ -31,14 +36,16 @@ constexpr float kReachCut = 0.02f, kReachMin = 3.0f, kReachMax = 32.0f;
 
 bool g_particles = false, g_coronas = false, g_own_lights_off = false;
 float g_brightness = 1.0f;
+std::vector<std::string> g_left_out;  // Particles.NoLightEffects, lower case
 
-using CoronaFn = void(__thiscall*)(void*, void*, void*, void*);
+using CoronaFn = void(__thiscall*)(void*, void*, void*, void*, int);
 using UpdateLightsFn = void(__thiscall*)(void*);
 using SetVisibleFn = void(__thiscall*)(void*, bool);
 CoronaFn o_corona = nullptr;
 UpdateLightsFn o_update_lights = nullptr;
 
 std::atomic<uint64_t> g_emitters{0}, g_read{0}, g_out{0}, g_corona_count{0}, g_effects_off{0};
+std::atomic<uint32_t> g_effects_left_out{0};
 std::atomic<bool> g_told{false};
 
 float luminance(const float c[3]) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
@@ -62,9 +69,22 @@ bool all_set(std::initializer_list<uint32_t> values) {
     return true;
 }
 
-// rl_particle_renderer::render(renderer, camera, rl_corona_instance*): one corona's three phases.
-void __fastcall d_corona(RFG_THIS(void*, self), void* renderer, void* camera, void* instance) {
-    if (instance && g_coronas && emitters::enabled() && active::on() && !rfg::field<bool>(instance, rfg::off::Corona_infiniteDepth)) {
+// Whether an effect's name holds one of Particles.NoLightEffects' parts.
+bool left_out(const char* name) {
+    std::string lower;
+    for (const char* p = name; *p && lower.size() < 256; ++p) lower += char(tolower(uint8_t(*p)));
+    for (const std::string& part : g_left_out)
+        if (lower.find(part) != std::string::npos) return true;
+    return false;
+}
+
+// rl_particle_renderer::render_corona_internal(renderer, camera, rl_corona_instance*, phase): one of a corona's three
+// phases; the first (0) draws it, the other two are its occlusion queries. rfg.exe's particle passes call it for each
+// phase themselves (its render(renderer, camera, corona) overload, which does, is never called there); OpenRFG64's
+// through that overload.
+void __fastcall d_corona(RFG_THIS(void*, self), void* renderer, void* camera, void* instance, int phase) {
+    if (phase == 0 && instance && g_coronas && emitters::enabled() && active::on() &&
+        !rfg::field<bool>(instance, rfg::off::Corona_infiniteDepth)) {
         const float* c = &rfg::field<float>(instance, rfg::off::Corona_colorStart);
         const float k = std::max(rfg::field<float>(instance, rfg::off::Corona_intensityScale), 0.0f) * clamp01(c[3]) *
                         clamp01(rfg::field<float>(instance, rfg::off::Corona_opacity)) * kCoronaLight * g_brightness;
@@ -76,7 +96,7 @@ void __fastcall d_corona(RFG_THIS(void*, self), void* renderer, void* camera, vo
             g_corona_count.fetch_add(1, std::memory_order_relaxed);
         }
     }
-    o_corona(self, renderer, camera, instance);
+    o_corona(self, renderer, camera, instance, phase);
 }
 
 // Whether the path tracer lights the effect (its template's vfx_data) through its particles or its coronas.
@@ -130,6 +150,7 @@ void __fastcall d_update_lights(RFG_THIS(void*, self)) {
 
 bool install(const Config& cfg) {
     g_particles = g_coronas = g_own_lights_off = false;
+    g_left_out.clear();
     const double b = cfg.particles_light_brightness;
     g_brightness = float(b > 0.0 ? (b < 100.0 ? b : 100.0) : 0.0);
     if (!cfg.particles_lights || g_brightness <= 0.0f) {
@@ -156,12 +177,32 @@ bool install(const Config& cfg) {
                            ParticleIterative_currentSize, ParticleIterative_additiveKey, ParticleConstants_colorMid,
                            ParticleConstants_sizeMid, ParticleConstants_additiveKeyMid, ParticleConstants_localSpace});
     if (!g_particles) LOG("particle lights: this build lacks the particles' names: no light from them");
-    g_coronas = rfg::rva::rl_particle_renderer__render_corona &&
+    // the effects left out (sky_particles' hook on the effect templates tags their materials: template_made)
+    if (g_particles) {
+        const std::string& list = cfg.particles_no_light_effects;
+        for (size_t at = 0; at <= list.size();) {
+            size_t end = list.find(',', at);
+            if (end == std::string::npos) end = list.size();
+            std::string part = list.substr(at, end - at);
+            while (!part.empty() && isspace(uint8_t(part.front()))) part.erase(part.begin());
+            while (!part.empty() && isspace(uint8_t(part.back()))) part.pop_back();
+            for (char& ch : part) ch = char(tolower(uint8_t(ch)));
+            if (!part.empty()) g_left_out.push_back(part);
+            at = end + 1;
+        }
+        if (!g_left_out.empty() && !(rfg::rva::vfx_effect_template__init &&
+                                     all_set({VfxTemplate_data, VfxData_effectName, VfxData_numEmitters, VfxData_emitters,
+                                              VfxEmitter_size, VfxEmitter_material}))) {
+            LOG("particle lights: this build lacks the effect templates' names: Particles.NoLightEffects' effects light too");
+            g_left_out.clear();
+        }
+    }
+    g_coronas = rfg::rva::rl_particle_renderer__render_corona_internal &&
                 all_set({Corona_position, Corona_colorStart, Corona_radiusStart, Corona_intensityScale, Corona_infiniteDepth,
                          Corona_texture, Corona_opacity});
     if (!g_coronas) LOG("particle lights: this build lacks the coronas' names: no light from them");
-    if (g_coronas && !hooks::create_this(rfg::rva::rl_particle_renderer__render_corona, &d_corona, &o_corona,
-                                         "rl_particle_renderer::render (coronas)")) {
+    if (g_coronas && !hooks::create_this(rfg::rva::rl_particle_renderer__render_corona_internal, &d_corona, &o_corona,
+                                         "rl_particle_renderer::render_corona_internal")) {
         LOG("particle lights: the coronas' hook failed: no light from them");
         g_coronas = false;
     }
@@ -178,9 +219,10 @@ bool install(const Config& cfg) {
     else
         LOG("particle lights: the effects' lights' hook could not be placed: an effect the particles light keeps its own "
             "lights too");
-    LOG("particle lights: while path tracing, %s light the rays and the fog (Particles.LightBrightness %.2f)%s",
+    LOG("particle lights: while path tracing, %s light the rays and the fog (Particles.LightBrightness %.2f)%s%s%s",
         g_particles && g_coronas ? "the glowing particles and the coronas" : g_particles ? "the glowing particles" : "the coronas",
-        g_brightness, g_own_lights_off ? "; an effect they light keeps its own lights off" : "");
+        g_brightness, g_own_lights_off ? "; an effect they light keeps its own lights off" : "",
+        g_left_out.empty() ? "" : "; none from the effects named ", g_left_out.empty() ? "" : cfg.particles_no_light_effects.c_str());
     session::add_flush_handler(&report);
     return true;
 }
@@ -191,6 +233,29 @@ void particles_lost() {
     if (!g_particles) return;
     g_particles = false;
     LOG("particle lights: no particle renderer's hook: no light from the particles");
+}
+
+bool wants_templates() { return g_particles && !g_left_out.empty(); }
+
+void templates_lost() {
+    if (!wants_templates()) return;
+    g_left_out.clear();
+    LOG("particle lights: no effect templates' hook: Particles.NoLightEffects' effects light too");
+}
+
+void template_made(void* data) {
+    if (!data || !wants_templates()) return;
+    const char* name = rfg::field<const char*>(data, rfg::off::VfxData_effectName);
+    if (!name || !left_out(name)) return;
+    const int count = rfg::field<int>(data, rfg::off::VfxData_numEmitters);
+    auto* emitters = rfg::field<uint8_t*>(data, rfg::off::VfxData_emitters);
+    if (!emitters || count <= 0 || count > 1024) return;
+    for (int i = 0; i < count; ++i) {
+        uint8_t* material = emitters + size_t(i) * rfg::off::VfxEmitter_size + rfg::off::VfxEmitter_material;
+        rfg::field<int>(material, rfg::off::ParticleMaterial_flags) |= kLeftOut;
+    }
+    if (g_effects_left_out.fetch_add(1) < 16)
+        LOG("particle lights: %s, its %d emitters give no light (Particles.NoLightEffects)", name, count);
 }
 
 void particles(void* instance) {
@@ -287,9 +352,9 @@ void particles(void* instance) {
 
 void report(bool) {
     LOG("particle lights: %llu emitters drawn glowing (%llu particles read), %llu lit; %llu coronas; the own lights of "
-        "effects kept off %llu times",
+        "effects kept off %llu times; %u effects left out (Particles.NoLightEffects)",
         (unsigned long long)g_emitters.load(), (unsigned long long)g_read.load(), (unsigned long long)g_out.load(),
-        (unsigned long long)g_corona_count.load(), (unsigned long long)g_effects_off.load());
+        (unsigned long long)g_corona_count.load(), (unsigned long long)g_effects_off.load(), g_effects_left_out.load());
 }
 
 }  // namespace particle_lights

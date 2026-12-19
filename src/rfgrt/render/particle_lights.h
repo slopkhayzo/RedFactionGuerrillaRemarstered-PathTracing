@@ -12,12 +12,14 @@
 // mid-life keys stand for all of them. One light for the emitter: at the light-weighted middle of its particles (in the
 // emitter's local space moved into the world when it emits there), as big as the ball they fill (their spread, the
 // sprites' own size), its colour their sum x the effect's opacity and its tint as the game applies it (by the emitter's
-// share of it), reaching as far as it is bright. No light from subtractive, distortion and always-on-top particles, and
-// none from those drawn with the sky (Particles.WithSkyEffects). An emitter drawn with no particle left is switched off
-// at once (its light is not held).
-// A corona (rl_particle_renderer::render's other overload): at its place, its start colour (squared) x its alpha x its
-// intensity x its opacity, about a tenth of its glow's size, its texture's hue; not the infinite-depth ones (the sun's
-// glare and lens flares).
+// share of it), reaching as far as it is bright. No light from subtractive, distortion and always-on-top particles, none
+// from those drawn with the sky (Particles.WithSkyEffects), and none from Particles.NoLightEffects' effects: the screens
+// (kiosks, computers), layers of large sprites whose picture is in their bitmaps, whose light this would take for a big
+// white lamp; their templates' materials are tagged as they are made (template_made, from sky_particles' hook on the
+// effect templates). An emitter drawn with no particle left is switched off at once (its light is not held).
+// A corona (rl_particle_renderer::render_corona_internal, its first phase: the one that draws it): at its place, its
+// start colour (squared) x its alpha x its intensity x its opacity, about a tenth of its glow's size, its texture's hue;
+// not the infinite-depth ones (the sun's glare and lens flares).
 // An effect lit that way (a corona, or an emitter whose particles are mostly added light) keeps its own lights off
 // (vfx_effect::update_dynamic_lights): an explosion or a fire was lit twice, the second time by its template's light.
 #include <cstdint>
@@ -33,6 +35,12 @@ bool install(const Config& cfg);
 bool wants_particles();
 // sky_particles could not place the particle renderer's hook: no particle lights (the coronas' stay).
 void particles_lost();
+// Whether the effect templates' hook should be placed for Particles.NoLightEffects; templates_lost: it could not be.
+bool wants_templates();
+void templates_lost();
+// The effect templates' hook, after vfx_effect_template::init made one (its vfx_data): a Particles.NoLightEffects
+// effect's particle materials tagged, so that they give no light.
+void template_made(void* data);
 // The particle renderer's hook, before the game draws an emitter (rl_renderable_particles_instance) outside its
 // distortion pass: its light.
 void particles(void* instance);

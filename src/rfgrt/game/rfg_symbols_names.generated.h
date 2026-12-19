@@ -276,7 +276,7 @@ inline ::openrfg64::Name kOpenRFG64Names[] = {
     {&off::VehicleLightFlags_broken, 'b', "vehicle_light::vehicle_light_flags", "broken", nullptr, nullptr, 0},
     {&off::MeshLight_onTags, 'm', "vehicle_mesh_light", "on_mesh_tags", nullptr, nullptr, 0},
     {&off::MeshTags_num, 'm', "mesh_tags", "m_num_tags", nullptr, nullptr, 0},
-    {&rva::rl_particle_renderer__render_corona, 'f', "rl_particle_renderer::render", nullptr, "(rl_renderer*, rl_camera*, rl_corona_instance*)", &size::rl_particle_renderer__render_corona, 0},
+    {&rva::rl_particle_renderer__render_corona_internal, 'f', "rl_particle_renderer::render_corona_internal", nullptr, "(rl_renderer*, rl_camera*, rl_corona_instance*, int)", &size::rl_particle_renderer__render_corona_internal, 0},
     {&off::Particles_flags, 'm', "rl_renderable_particles", "m_flags", nullptr, nullptr, 0},
     {&off::Particles_colorCorrection, 'm', "rl_renderable_particles", "m_color_correction_matrix_p", nullptr, nullptr, 0},
     {&off::Particles_tintShare, 'm', "rl_renderable_particles", "m_effect_material_percent", nullptr, nullptr, 0},

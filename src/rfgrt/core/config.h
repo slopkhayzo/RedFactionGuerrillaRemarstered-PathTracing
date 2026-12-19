@@ -184,6 +184,11 @@ struct Config {
     // light's scale (1: as bright as VOM's).
     bool particles_lights = true;
     double particles_light_brightness = 1.0;
+    // Particles.NoLightEffects: the effects (parts of their names, comma separated) whose particles give none of that light:
+    // the screens (the propaganda kiosks' env_news_kiosk_*, the EDF's computers' env_edf_screen_*, the machines'
+    // *_screen_* and *_scrn_*), layers of large sprites whose picture is in their bitmaps, not in their colours (VOM's
+    // renderer leaves them out too, the path tracer taking their pictures there); empty: none left out.
+    std::string particles_no_light_effects = "news_kiosk,_screen_,_scrn_";
 
     // [Reflections] path-traced reflections in place of the lit shaders' specular ambient (with the core, Host.Mode=3)
     bool refl_enabled = false;

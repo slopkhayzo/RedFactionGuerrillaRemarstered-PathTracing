@@ -41,12 +41,16 @@ bool listed(const char* name) {
     return false;
 }
 
-// vfx_effect_template::init(): its emitters and their renderables made; a listed effect's materials tagged.
+// vfx_effect_template::init(): its emitters and their renderables made; a listed effect's materials tagged (and
+// particle_lights' Particles.NoLightEffects: template_made).
 bool __fastcall d_init(RFG_THIS(void*, self)) {
     const bool ok = o_init(self);
-    if (!ok || !self || g_prefixes.empty()) return ok;
+    if (!ok || !self) return ok;
     auto* data = rfg::field<uint8_t*>(self, rfg::off::VfxTemplate_data);
-    const char* name = data ? rfg::field<const char*>(data, rfg::off::VfxData_effectName) : nullptr;
+    if (!data) return ok;
+    particle_lights::template_made(data);
+    if (g_prefixes.empty()) return ok;
+    const char* name = rfg::field<const char*>(data, rfg::off::VfxData_effectName);
     if (!name || !listed(name)) return ok;
     const int count = rfg::field<int>(data, rfg::off::VfxData_numEmitters);
     auto* emitters = rfg::field<uint8_t*>(data, rfg::off::VfxData_emitters);
@@ -115,10 +119,14 @@ bool install(const Config& cfg) {
         particle_lights::particles_lost();
         return false;
     }
-    if (!g_prefixes.empty() && (!rfg::rva::vfx_effect_template__init || !rfg::off::VfxEmitter_size ||
-                                !hooks::create_this(rfg::rva::vfx_effect_template__init, &d_init, &o_init, "vfx_effect_template::init"))) {
-        LOG("particles: the effect templates' hook failed: Particles.WithSkyEffects left out");
+    // (the effect templates' hook for particle_lights too: Particles.NoLightEffects)
+    const bool templates = particle_lights::wants_templates();
+    if ((!g_prefixes.empty() || templates) &&
+        (!rfg::rva::vfx_effect_template__init || !rfg::off::VfxEmitter_size ||
+         !hooks::create_this(rfg::rva::vfx_effect_template__init, &d_init, &o_init, "vfx_effect_template::init"))) {
+        if (!g_prefixes.empty()) LOG("particles: the effect templates' hook failed: Particles.WithSkyEffects left out");
         g_prefixes.clear();
+        particle_lights::templates_lost();
         if (!g_on_top && !lights) return false;
     }
     if (!hooks::create_this(rfg::rva::rl_particle_renderer__render, &d_render, &o_render, "rl_particle_renderer::render")) {

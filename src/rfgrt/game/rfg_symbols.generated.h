@@ -77,7 +77,7 @@ inline uint32_t rl_scene_renderer__render_lighting_passes = 0x0014DB40;  // Stea
 inline uint32_t set_detail_page = 0x00502440;  // Steam 0x005024F0; set_detail_page, 1245 bytes: void __cdecl(enum detail_option_pages)
 inline uint32_t vehicle_effects_process_lights = 0x0077D560;  // Steam 0x0077D960; vehicle_effects_process_lights, 1692 bytes: void __cdecl(vehicle*)
 inline uint32_t vehicle__get_tag_world_coords = 0x00765090;  // Steam 0x00765480; vehicle::get_tag_world_coords, 223 bytes: bool __thiscall vehicle::(int, vector*, matrix*, vector*, matrix*)
-inline uint32_t rl_particle_renderer__render_corona = 0x0012B1C0;  // Steam 0x0012B280; rl_particle_renderer::render, 50 bytes: void __thiscall rl_particle_renderer::(rl_renderer*, rl_camera*, rl_corona_instance*)
+inline uint32_t rl_particle_renderer__render_corona_internal = 0x0012A930;  // Steam 0x0012A9F0; rl_particle_renderer::render_corona_internal, 2187 bytes: void __thiscall rl_particle_renderer::(rl_renderer*, rl_camera*, rl_corona_instance*, int)
 inline uint32_t vfx_effect__update_dynamic_lights = 0x008A3B10;  // Steam 0x008A3E60; vfx_effect::update_dynamic_lights, 1589 bytes: void __thiscall vfx_effect::()
 inline uint32_t rl_light__set_is_visible = 0x003C01A0;  // Steam 0x003C0220; rl_light::set_is_visible, 30 bytes: void __thiscall rl_light::(bool)
 inline uint32_t display_menu_enter = 0x0050F670;  // Steam 0x0050F800; display_menu_enter, 500 bytes: void __cdecl(enum game_state)
@@ -418,7 +418,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::set_detail_page, {0x00502440, 0x005024F0}},
     {&rva::vehicle_effects_process_lights, {0x0077D560, 0x0077D960}},
     {&rva::vehicle__get_tag_world_coords, {0x00765090, 0x00765480}},
-    {&rva::rl_particle_renderer__render_corona, {0x0012B1C0, 0x0012B280}},
+    {&rva::rl_particle_renderer__render_corona_internal, {0x0012A930, 0x0012A9F0}},
     {&rva::vfx_effect__update_dynamic_lights, {0x008A3B10, 0x008A3E60}},
     {&rva::rl_light__set_is_visible, {0x003C01A0, 0x003C0220}},
     {&rva::display_menu_enter, {0x0050F670, 0x0050F800}},
@@ -750,7 +750,7 @@ inline uint32_t rl_renderer__set_light = 330;
 inline uint32_t rl_scene_renderer__render_lighting_passes = 1121;
 inline uint32_t vehicle_effects_process_lights = 1692;
 inline uint32_t vehicle__get_tag_world_coords = 223;
-inline uint32_t rl_particle_renderer__render_corona = 50;
+inline uint32_t rl_particle_renderer__render_corona_internal = 2187;
 inline uint32_t vfx_effect__update_dynamic_lights = 1589;
 inline uint32_t rl_light__set_is_visible = 30;
 inline uint32_t set_detail_page = 1245;
