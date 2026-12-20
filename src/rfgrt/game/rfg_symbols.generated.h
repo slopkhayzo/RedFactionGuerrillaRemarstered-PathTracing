@@ -36,6 +36,8 @@ inline uint32_t wrecking_crew_match_begin = 0x003A6940;  // Steam 0x003A69B0; wr
 inline uint32_t wrecking_crew_get_map_file_name = 0x00360440;  // Steam 0x003604D0; wrecking_crew_get_map_file_name, 29 bytes: rchar* __cdecl(int)
 inline uint32_t controls_poll = 0x00302170;  // Steam 0x00302230; controls_poll, 439 bytes: void __cdecl()
 inline uint32_t input_poll = 0x00199A20;  // Steam 0x00199B30; input_poll, 1349 bytes: void __cdecl()
+inline uint32_t game_render_setup_frame = 0x003CFBF0;  // Steam 0x003CFBD0; game_render_setup_frame, 3771 bytes: void __cdecl(rl_renderer*)
+inline uint32_t hud_hide = 0x00441AE0;  // Steam 0x00441A90; hud_hide, 34 bytes: void __cdecl(bool)
 inline uint32_t os_foreground = 0x001AD960;  // Steam 0x001ADA70; os_foreground, 12 bytes: bool __cdecl()
 inline uint32_t keen__graphics__endFrame = 0x0086FFF0;  // Steam 0x00870320; keen::graphics::endFrame, 165 bytes: bool __cdecl(keen::GraphicsSystem*)
 inline uint32_t keen__graphics__endCommandBuffer = 0x0085BFC0;  // Steam 0x0085C310; keen::graphics::endCommandBuffer, 45 bytes: void __cdecl(keen::GraphicsSystem*, keen::GraphicsCommandBuffer*)
@@ -108,6 +110,8 @@ inline uint32_t Wrecking_crew_num_maps = 0x01E2868C;  // Steam 0x01E2968C; int
 inline uint32_t Menu_wrecking_crew_info = 0x01266498;  // Steam 0x01267498; wc_shell_info
 inline uint32_t Cached_input_states = 0x018D2720;  // Steam 0x018D3720; cached_input_state[2184 bytes]
 inline uint32_t Next_cached_input_state = 0x01117A38;  // Steam 0x01118A38; uchar
+inline uint32_t Rfg_camera = 0x019E3B50;  // Steam 0x019E4B50; rfg_camera
+inline uint32_t Multiplayer = 0x02BEA588;  // Steam 0x02BEB588; bool
 inline uint32_t Os_app_active = 0x01118591;  // Steam 0x01119591; bool
 inline uint32_t g_game_options_graphicsSystem = 0x02104508;  // Steam 0x02105508; keen::GraphicsSystem*
 inline uint32_t CloudTexture = 0x0177AD30;  // Steam 0x0177BD30; keen::TextureData*
@@ -155,6 +159,16 @@ inline uint32_t InputSystem_controllerInfos = 0x11AC;  // keen::InputSystem::con
 inline uint32_t ControllerInfo_size = 0x18;  // sizeof(keen::ControllerInfo)
 inline uint32_t ControllerInfo_controllerClass = 0x0;  // keen::ControllerInfo::controllerClass: enum keen::ControllerClass
 inline uint32_t human_hflags = 0xB4;  // human::hflags: human_flags
+inline uint32_t Camera_realFov = 0xBC;  // rfg_camera::real_fov: float
+inline uint32_t Camera_renderPos = 0x10C;  // rfg_camera::render_pos: vector
+inline uint32_t Camera_renderOrient = 0x118;  // rfg_camera::render_orient: matrix
+inline uint32_t Camera_cullingValid = 0x808;  // rfg_camera::culling_frustum_valid: bool
+inline uint32_t Camera_realPos = 0x2C;  // rfg_camera::real_pos: vector
+inline uint32_t Camera_realOrient = 0x50;  // rfg_camera::real_orient: matrix
+inline uint32_t ControllerState_buttons = 0x8;  // cached_controller_state::buttons_down: float[512 bytes]
+inline uint32_t ControllerState_type = 0x324;  // cached_controller_state::controller_type: enum keen::ControllerType
+inline uint32_t MouseState_moveWheel = 0x10;  // cached_mouse_state::relative_move_wheel: float
+inline uint32_t Object_pos = 0x4;  // object::pos: vector
 inline uint32_t GraphicsSystem_pDevice = 0x258;  // keen::GraphicsSystem::pDevice: ID3D11Device*
 inline uint32_t GraphicsSystem_pImmediateContext = 0x25C;  // keen::GraphicsSystem::pImmediateContext: ID3D11DeviceContext*
 inline uint32_t GraphicsSystem_immediateCommandBuffer = 0x2C8;  // keen::GraphicsSystem::immediateCommandBuffer: keen::GraphicsCommandBuffer
@@ -395,6 +409,8 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::wrecking_crew_get_map_file_name, {0x00360440, 0x003604D0}},
     {&rva::controls_poll, {0x00302170, 0x00302230}},
     {&rva::input_poll, {0x00199A20, 0x00199B30}},
+    {&rva::game_render_setup_frame, {0x003CFBF0, 0x003CFBD0}},
+    {&rva::hud_hide, {0x00441AE0, 0x00441A90}},
     {&rva::os_foreground, {0x001AD960, 0x001ADA70}},
     {&rva::keen__graphics__endFrame, {0x0086FFF0, 0x00870320}},
     {&rva::keen__graphics__endCommandBuffer, {0x0085BFC0, 0x0085C310}},
@@ -466,6 +482,8 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Menu_wrecking_crew_info, {0x01266498, 0x01267498}},
     {&rva::Cached_input_states, {0x018D2720, 0x018D3720}},
     {&rva::Next_cached_input_state, {0x01117A38, 0x01118A38}},
+    {&rva::Rfg_camera, {0x019E3B50, 0x019E4B50}},
+    {&rva::Multiplayer, {0x02BEA588, 0x02BEB588}},
     {&rva::Os_app_active, {0x01118591, 0x01119591}},
     {&rva::g_game_options_graphicsSystem, {0x02104508, 0x02105508}},
     {&rva::CloudTexture, {0x0177AD30, 0x0177BD30}},
@@ -509,6 +527,16 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::ControllerInfo_size, {0x18, 0x18}},
     {&off::ControllerInfo_controllerClass, {0x0, 0x0}},
     {&off::human_hflags, {0xB4, 0xB4}},
+    {&off::Camera_realFov, {0xBC, 0xBC}},
+    {&off::Camera_renderPos, {0x10C, 0x10C}},
+    {&off::Camera_renderOrient, {0x118, 0x118}},
+    {&off::Camera_cullingValid, {0x808, 0x808}},
+    {&off::Camera_realPos, {0x2C, 0x2C}},
+    {&off::Camera_realOrient, {0x50, 0x50}},
+    {&off::ControllerState_buttons, {0x8, 0x8}},
+    {&off::ControllerState_type, {0x324, 0x324}},
+    {&off::MouseState_moveWheel, {0x10, 0x10}},
+    {&off::Object_pos, {0x4, 0x4}},
     {&off::GraphicsSystem_pDevice, {0x258, 0x258}},
     {&off::GraphicsSystem_pImmediateContext, {0x25C, 0x25C}},
     {&off::GraphicsSystem_immediateCommandBuffer, {0x2C8, 0x2C8}},
@@ -746,6 +774,8 @@ inline uint32_t wrecking_crew_match_begin = 461;
 inline uint32_t wrecking_crew_get_map_file_name = 29;
 inline uint32_t controls_poll = 439;
 inline uint32_t input_poll = 1349;
+inline uint32_t game_render_setup_frame = 3771;
+inline uint32_t hud_hide = 34;
 inline uint32_t os_foreground = 12;
 inline uint32_t keen__graphics__endFrame = 165;
 inline uint32_t keen__graphics__endCommandBuffer = 45;

@@ -161,6 +161,8 @@ add_library(rfgrt SHARED
     src/rfgrt/harness/shader_dump.cpp
     src/rfgrt/test/automation.cpp
     src/rfgrt/test/input_script.cpp
+    src/rfgrt/dev/fly_camera.cpp
+    src/rfgrt/game/input_poll.cpp
     src/rfgrt/render/d3d_state.cpp
     src/rfgrt/render/seam.cpp
     src/rfgrt/render/gi.cpp

@@ -259,6 +259,15 @@ struct Config {
                                     // accepted: "renderer=0|1,dlss=0..5,fg=0|1" (any of them)
     std::string wrecking_crew;    // Test.WreckingCrew: main menu -> Wrecking Crew -> this map (its file name, as
                                   // wcdlc4, or its index; "current": the menu's) -> the match, instead of a save
+    // FlyCamera (dev/fly_camera.h, from the PhysX project's): a key detaches the drawn view from the game camera and the
+    // keyboard and mouse fly it, for screenshots. Off in the code (the game's own camera only), on in the release settings.
+    bool fly_camera = false;          // FlyCamera.Enabled
+    int fly_camera_key = 0x79;        // FlyCamera.Key: its switch (a virtual-key code; F10)
+    int fly_camera_speed = 10;        // FlyCamera.Speed: metres per second
+    int fly_camera_look_speed = 100;  // FlyCamera.LookSpeed: mouse and arrow-key turning, percent
+    bool fly_camera_hide_hud = true;  // FlyCamera.HideHud: the HUD hidden while flying
+    bool test_fly_camera = false;     // Test.FlyCamera: one scripted flight 15 s into gameplay, its checks logged, with
+                                      // pictures fly_*.png in the run folder
 };
 
 Config load_config(const std::wstring& ini_path);

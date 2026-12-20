@@ -9,8 +9,8 @@
 # go to runs\<time>-play-<name>. Saves are your own: written normally (backed up into runs\save_backups first), or
 # blocked with -BlockSaveWrites. With -Record (needs -WithPhysX) rfgphys's harness records every Wrecking Crew match and
 # save load into this project's recordings\ (its research/docs/04-test-harness.md): F11 marks a view for the agent to
-# look at, F10 ends a recording early; the path tracer's probe (F10) is off and its on/off switch moves to F9 (it only
-# changes the picture: the recording stays exact).
+# look at, F10 ends a recording early; the path tracer's fly camera (F10) is off and its on/off switch moves to F9 (it
+# only changes the picture: the recording stays exact).
 # tools\run_game.ps1 -Replay replays a recording exactly, with screenshots at its marks.
 param(
     [string]$Name = 'play',
@@ -164,8 +164,8 @@ try {
     $env:RFGRT_TEST_BLOCKSAVEWRITES = $(if ($BlockSaveWrites) { '1' } else { '0' })
     $env:RFGRT_TEST_AUTOLOADSAVE = '0'
     $overrides = @()
-    if ($Record -and $physx) {  # F10 and F11 are the recorder's: the path tracer's probe off, its on/off switch on F9
-        $overrides += 'Test.ProbeKey=0', 'Test.VanillaKey=120'
+    if ($Record -and $physx) {  # F10 and F11 are the recorder's: the path tracer's fly camera off, its on/off switch on F9
+        $overrides += 'FlyCamera.Enabled=0', 'Test.VanillaKey=120'
         New-Item -ItemType Directory -Force (Join-Path $root 'recordings') | Out-Null
         Write-Output "recording: every Wrecking Crew match and save load into $(Join-Path $root 'recordings'); F11 marks a view, F10 ends a recording, F9 switches the path tracing off and on"
     } elseif ($Record) {
