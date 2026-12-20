@@ -79,9 +79,9 @@ struct Config {
     // sunlit surfaces' (at most 32 times); at most 0.5, as those bounces feed back; 0: as the game draws them. Equal to
     // GI.SunBounceAlbedo, the rays need not ask whether the sun reaches what they hit.
     double gi_shade_bounce_albedo = 0.2;
-    // The particles that give light (GI.ScreenLight: the screens' particles, as a game with that seam hands them, OpenRFG64
-    // VOM's particle renderer; mirror/screen_quads.h): their light in the GI, times what the game draws them with (1 as drawn;
-    // 0: they light nothing, and none are taken).
+    // The particles that give light (GI.ScreenLight: the screens' particles, as VOM's particle renderer hands them, or the
+    // plugins' particle hook, Particles.NoLightEffects' effects: render/particle_lights.h; mirror/screen_quads.h): their
+    // light in the GI, times what the game draws them with (1 as drawn; 0: they light nothing, and none are taken).
     double gi_screen_light = 1.0;
     double gi_sky_drawn = 1.0;    // the sky rays that get out see: 0 the game's ambient colour, 1 the drawn sky's colour at
                                   // the ambient's brightness, 2 the drawn sky as it is (about 4x darker); between: blends
@@ -187,7 +187,8 @@ struct Config {
     // Particles.NoLightEffects: the effects (parts of their names, comma separated) whose particles give none of that light:
     // the screens (the propaganda kiosks' env_news_kiosk_*, the EDF's computers' env_edf_screen_*, the machines'
     // *_screen_* and *_scrn_*), layers of large sprites whose picture is in their bitmaps, not in their colours (VOM's
-    // renderer leaves them out too, the path tracer taking their pictures there); empty: none left out.
+    // renderer leaves them out too, the path tracer taking their pictures there, as the plugins do: GI.ScreenLight); empty:
+    // none left out.
     std::string particles_no_light_effects = "news_kiosk,_screen_,_scrn_";
 
     // [Reflections] path-traced reflections in place of the lit shaders' specular ambient (with the core, Host.Mode=3)

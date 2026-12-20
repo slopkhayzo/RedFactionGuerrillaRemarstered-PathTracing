@@ -35,6 +35,10 @@ uint32_t id_of(uint32_t handle);
 // thread.
 uint32_t id_of_data(const void* texture_data);
 bool data_size(const void* texture_data, uint32_t* width, uint32_t* height);
+// A bitmap's animation strip (a game texture handle, as a particle material names it): its frames' columns and rows, as
+// rl_particle_renderer::set_texture reads them from its peg (an animation strip's tiles; 1 x 1 for any other bitmap).
+// False, with 1 x 1, for a bitmap that cannot be read (a dynamic one, none, or a build without bm_get_entry). Any thread.
+bool strip_tiles(int handle, uint32_t* columns, uint32_t* rows);
 // Where a texture id stands: kSent once the core has it (a material naming it may follow), kFailed for one that will never
 // come (kNone included). Any thread.
 State state(uint32_t id);

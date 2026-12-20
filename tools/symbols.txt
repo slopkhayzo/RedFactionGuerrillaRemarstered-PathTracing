@@ -267,7 +267,8 @@ fn rl_material::get_texture_data @00111170 as Material_getTextureDataByName
 fn get_dev_texture
 # OpenRFG64: a texture's bitmap entry (bitmap_entry* bm_get_entry(int handle, bool auto_animate)): its file name (the
 # screens' light, by name) and its animation (the frame shown, the frames and their rate). Added by hand while the GOG
-# PDB is not at hand: 0 in the two retail builds (missing there), found by name in OpenRFG64's PDB.
+# PDB was not at hand (0 in the two retail builds); found in it since, for the screens' sprites' animation strips there
+# too (their peg's tiles, below).
 fn bm_get_entry as bm_get_entry
 field bitmap_entry::filename_ptr as BitmapEntry_filename
 field bitmap_entry::current_peg_entry as BitmapEntry_peg
@@ -398,6 +399,29 @@ field vfx_effect_template::emitter::additive_key_start as VfxEmitter_additiveKey
 field vfx_effect_template::emitter::additive_key_mid_A as VfxEmitter_additiveKeyMidA
 field vfx_effect_template::emitter::additive_key_mid_B as VfxEmitter_additiveKeyMidB
 field vfx_effect_template::emitter::additive_key_end as VfxEmitter_additiveKeyEnd
+# The screens' sprites (Particles.NoLightEffects' effects, whose picture is in their bitmaps) to the path tracer as the
+# quads VOM's particle renderer hands it (GI.ScreenLight, mirror/screen_quads.h), from the same hook: an iterative
+# billboard's turn, length, age and random frame; the instance's alternate view (what it faces), clock and animation
+# rate; the emitter's kind and random frames; its material's first texture; that bitmap's animation strip (its peg's
+# tiles, as rl_particle_renderer::set_texture reads them).
+field rl_particle_iterative::rotation_angle as Particle_rotation
+field rl_particle_iterative::time_created as Particle_timeCreated
+field rl_particle_iterative::random as Particle_random
+field rl_particle_iterative::lifetime as Particle_lifetime
+field rl_particle_iterative::current_length as ParticleIterative_currentLength
+field rl_renderable_particles::m_particle_type as Particles_type
+field rl_renderable_particles::m_texture_anim_random_frames as Particles_animRandomFrames
+field rl_renderable_particles_instance::m_alternate_view as ParticlesInstance_alternateView
+field rl_renderable_particles_instance::m_has_alternate_view as ParticlesInstance_hasAlternateView
+field rl_renderable_particles_instance::m_current_elapsed_time as ParticlesInstance_elapsed
+field rl_renderable_particles_instance::m_texture_anim_rate as ParticlesInstance_animRate
+field rl_particle_material_data::num_textures as ParticleMaterial_numTextures
+field rl_particle_material_data::textures as ParticleMaterial_textures
+field gr_shader_texture_ref::tex_ref as ShaderTextureRef_handle
+field gr_shader_texture_ref::tex_stage as ShaderTextureRef_stage
+field peg_entry::anim_tiles_width as PegEntry_tilesWide
+field peg_entry::anim_tiles_height as PegEntry_tilesHigh
+field peg_entry::flags as PegEntry_flags
 
 # the display menu's rows for the plugin's settings (menu/display_rows.h): set_detail_page makes a page's menu (the
 # general page's rows through display_info_update_menu), display_menu_enter opens the display menu, display_hint_callback

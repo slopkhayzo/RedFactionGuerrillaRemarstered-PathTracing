@@ -66,7 +66,8 @@ bool __fastcall d_init(RFG_THIS(void*, self)) {
 
 // rl_particle_renderer::render(renderer, camera, instance, lighting_state, is_distortion_pass): one emitter's particles.
 void __fastcall d_render(RFG_THIS(void*, self), void* renderer, void* camera, void* instance, void* lighting, bool distortion) {
-    if (!distortion && instance) particle_lights::particles(instance);  // its light (Particles.Lights), as the game draws it
+    // its light (Particles.Lights) or a screen's pictures (GI.ScreenLight), as the game draws it
+    if (!distortion && instance) particle_lights::particles(camera, instance);
     if (distortion || !renderer || !instance || !active::on()) return o_render(self, renderer, camera, instance, lighting, distortion);
     auto* renderable = rfg::field<uint8_t*>(instance, rfg::off::ParticlesInstance_renderable);
     auto* material = renderable ? rfg::field<uint8_t*>(renderable, rfg::off::Particles_material) : nullptr;

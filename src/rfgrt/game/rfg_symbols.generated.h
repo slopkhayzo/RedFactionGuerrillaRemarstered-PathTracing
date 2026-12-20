@@ -65,7 +65,7 @@ inline uint32_t rl_scene__remove_renderable_instance = 0x00137640;  // Steam 0x0
 inline uint32_t matrix__set_angles = 0x001756E0;  // Steam 0x001757E0; matrix::set, 479 bytes: void __thiscall matrix::(float, float, float)
 inline uint32_t resolve_material_handle = 0x000E8ED0;  // Steam 0x000E8F50; resolve_material_handle, 70 bytes: rl_material_base* __cdecl(uint, bool)
 inline uint32_t Material_getTextureDataByName = 0x00111170;  // Steam 0x00111220; rl_material::get_texture_data, 65 bytes: bool __thiscall rl_material::(int*, rchar*)
-inline uint32_t bm_get_entry = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): bitmap_entry* __cdecl(int, bool)
+inline uint32_t bm_get_entry = 0x00163C10;  // Steam 0x00163CE0; bm_get_entry, 134 bytes: bitmap_entry* __cdecl(int, bool)
 inline uint32_t get_dev_texture = 0x000F1DB0;  // Steam 0x000F1E50; get_dev_texture, 115 bytes: rl_dev_texture __cdecl(int)
 inline uint32_t Material_getConstantDataByName = 0x000E8CF0;  // Steam 0x000E8D70; rl_material::get_constant_data, 91 bytes: bool __thiscall rl_material::(float*, rchar*, int)
 inline uint32_t Material_getConstantLocByName = 0x000E8E20;  // Steam 0x000E8EA0; rl_material::get_constant_loc, 49 bytes: int __thiscall rl_material::(rchar*)
@@ -355,6 +355,24 @@ inline uint32_t VfxEmitter_additiveKeyStart = 0x140;  // vfx_effect_template::em
 inline uint32_t VfxEmitter_additiveKeyMidA = 0x150;  // vfx_effect_template::emitter::additive_key_mid_A: float
 inline uint32_t VfxEmitter_additiveKeyMidB = 0x158;  // vfx_effect_template::emitter::additive_key_mid_B: float
 inline uint32_t VfxEmitter_additiveKeyEnd = 0x148;  // vfx_effect_template::emitter::additive_key_end: float
+inline uint32_t Particle_rotation = 0xC;  // rl_particle_iterative::rotation_angle: float
+inline uint32_t Particle_timeCreated = 0x1C;  // rl_particle_iterative::time_created: float
+inline uint32_t Particle_random = 0x20;  // rl_particle_iterative::random: vector4
+inline uint32_t Particle_lifetime = 0x30;  // rl_particle_iterative::lifetime: float
+inline uint32_t ParticleIterative_currentLength = 0x5C;  // rl_particle_iterative::current_length: float
+inline uint32_t Particles_type = 0xC;  // rl_renderable_particles::m_particle_type: enum rl_particle_base::render_type
+inline uint32_t Particles_animRandomFrames = 0x19;  // rl_renderable_particles::m_texture_anim_random_frames: bool
+inline uint32_t ParticlesInstance_alternateView = 0x98;  // rl_renderable_particles_instance::m_alternate_view: matrix43
+inline uint32_t ParticlesInstance_hasAlternateView = 0x1D;  // rl_renderable_particles_instance::m_has_alternate_view: bool
+inline uint32_t ParticlesInstance_elapsed = 0x14;  // rl_renderable_particles_instance::m_current_elapsed_time: float
+inline uint32_t ParticlesInstance_animRate = 0x18;  // rl_renderable_particles_instance::m_texture_anim_rate: float
+inline uint32_t ParticleMaterial_numTextures = 0x6;  // rl_particle_material_data::num_textures: short
+inline uint32_t ParticleMaterial_textures = 0x8;  // rl_particle_material_data::textures: et_ptr_offset<gr_shader_texture_ref,1>
+inline uint32_t ShaderTextureRef_handle = 0x4;  // gr_shader_texture_ref::tex_ref: int
+inline uint32_t ShaderTextureRef_stage = 0x8;  // gr_shader_texture_ref::tex_stage: short
+inline uint32_t PegEntry_tilesWide = 0xC;  // peg_entry::anim_tiles_width: ushort
+inline uint32_t PegEntry_tilesHigh = 0xE;  // peg_entry::anim_tiles_height: ushort
+inline uint32_t PegEntry_flags = 0x12;  // peg_entry::flags: ushort
 }  // namespace off
 
 // Every value above in each build, in the order of kBuilds.
@@ -406,7 +424,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::matrix__set_angles, {0x001756E0, 0x001757E0}},
     {&rva::resolve_material_handle, {0x000E8ED0, 0x000E8F50}},
     {&rva::Material_getTextureDataByName, {0x00111170, 0x00111220}},
-    {&rva::bm_get_entry, {0x0, 0x0}},
+    {&rva::bm_get_entry, {0x00163C10, 0x00163CE0}},
     {&rva::get_dev_texture, {0x000F1DB0, 0x000F1E50}},
     {&rva::Material_getConstantDataByName, {0x000E8CF0, 0x000E8D70}},
     {&rva::Material_getConstantLocByName, {0x000E8E20, 0x000E8EA0}},
@@ -691,6 +709,24 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::VfxEmitter_additiveKeyMidA, {0x150, 0x150}},
     {&off::VfxEmitter_additiveKeyMidB, {0x158, 0x158}},
     {&off::VfxEmitter_additiveKeyEnd, {0x148, 0x148}},
+    {&off::Particle_rotation, {0xC, 0xC}},
+    {&off::Particle_timeCreated, {0x1C, 0x1C}},
+    {&off::Particle_random, {0x20, 0x20}},
+    {&off::Particle_lifetime, {0x30, 0x30}},
+    {&off::ParticleIterative_currentLength, {0x5C, 0x5C}},
+    {&off::Particles_type, {0xC, 0xC}},
+    {&off::Particles_animRandomFrames, {0x19, 0x19}},
+    {&off::ParticlesInstance_alternateView, {0x98, 0x98}},
+    {&off::ParticlesInstance_hasAlternateView, {0x1D, 0x1D}},
+    {&off::ParticlesInstance_elapsed, {0x14, 0x14}},
+    {&off::ParticlesInstance_animRate, {0x18, 0x18}},
+    {&off::ParticleMaterial_numTextures, {0x6, 0x6}},
+    {&off::ParticleMaterial_textures, {0x8, 0x8}},
+    {&off::ShaderTextureRef_handle, {0x4, 0x4}},
+    {&off::ShaderTextureRef_stage, {0x8, 0x8}},
+    {&off::PegEntry_tilesWide, {0xC, 0xC}},
+    {&off::PegEntry_tilesHigh, {0xE, 0xE}},
+    {&off::PegEntry_flags, {0x12, 0x12}},
 };
 
 // Code size of each function above (call-site range checks: return address - rva < size).
@@ -739,7 +775,7 @@ inline uint32_t rl_scene__remove_renderable_instance = 97;
 inline uint32_t matrix__set_angles = 479;
 inline uint32_t resolve_material_handle = 70;
 inline uint32_t Material_getTextureDataByName = 65;
-inline uint32_t bm_get_entry = 0;
+inline uint32_t bm_get_entry = 134;
 inline uint32_t get_dev_texture = 115;
 inline uint32_t Material_getConstantDataByName = 91;
 inline uint32_t Material_getConstantLocByName = 49;
