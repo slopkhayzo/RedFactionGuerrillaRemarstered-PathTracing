@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "core/session.h"
 #include "dev/fly_camera.h"
+#include "dev/screenshot_key.h"
 #include "game/openrfg64.h"
 #include "game/rfg.h"
 #include "harness/shader_dump.h"
@@ -244,6 +245,7 @@ void init() {
     }
     // (once the plugin is sure to run, and after the automation's input script: its input reaches the fly camera)
     if (!fly_camera::install(cfg)) LOG("fly camera hooks failed: no fly camera");
+    if (!screenshot_key::install(cfg)) LOG("screenshot hook failed: no screenshot key");
     if (!hooks::enable_all()) return;
     if (hooks::seamed() > 0) LOG("hooks: %d on the game's seams", hooks::seamed());
     if (active::switchable())

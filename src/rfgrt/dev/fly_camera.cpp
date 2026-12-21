@@ -12,6 +12,7 @@
 #include "core/log.h"
 #include "core/session.h"
 #include "game/input_poll.h"
+#include "game/openrfg64.h"
 #include "game/rfg.h"
 #include "harness/screenshot.h"
 #include "hooks/hooks.h"
@@ -88,6 +89,51 @@ std::atomic<int> g_request{-1};
 std::atomic<bool (*)()> g_held{nullptr};
 
 void(__cdecl* o_render_setup)(void*) = nullptr;
+
+// OpenRFG64: gamerscruffy's debug keys (mission_system_do_frame, read with GetAsyncKeyState) give F10 to the game's own
+// free camera, the slew camera, which teleports the player's body to itself every frame, so the world streams around
+// it. Started by the same key press as this one, it carried the body along wherever the keys flew (in view, a piece
+// of it), and once off the map the world's streaming crashed there. While the fly camera is on, the game's own reads
+// of F10 and of the fly camera's key, through its import of GetAsyncKeyState, see them up (the plugins import their
+// own: this one's key still works).
+using AsyncKeyFn = SHORT(WINAPI*)(int);
+AsyncKeyFn o_async_key = nullptr;
+std::atomic<bool> g_game_read_key{false};
+
+SHORT WINAPI d_async_key(int vk) {
+    if (vk == VK_F10 || vk == g_key) {
+        if (!g_game_read_key.exchange(true))
+            LOG("fly camera: the game reads key %d itself (its slew camera's F10, or the fly camera's): kept up for it", vk);
+        return 0;
+    }
+    return o_async_key(vk);
+}
+
+// The program's import of `function` from `dll` pointed at `replacement`; returns what it pointed at (null: no such
+// import).
+void* patch_import(const char* dll, const char* function, void* replacement) {
+    auto* base = reinterpret_cast<uint8_t*>(rfg::base());
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return nullptr;
+    for (auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); imp->Name; ++imp) {
+        if (_stricmp(reinterpret_cast<const char*>(base + imp->Name), dll) != 0 || !imp->OriginalFirstThunk) continue;
+        auto* names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + imp->OriginalFirstThunk);
+        auto* slots = reinterpret_cast<IMAGE_THUNK_DATA*>(base + imp->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++slots) {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            auto* by_name = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
+            if (strcmp(reinterpret_cast<const char*>(by_name->Name), function) != 0) continue;
+            DWORD old = 0;  // (pointer-sized slots)
+            if (!VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), PAGE_READWRITE, &old)) return nullptr;
+            void* previous = reinterpret_cast<void*>(slots->u1.Function);
+            slots->u1.Function = reinterpret_cast<ULONG_PTR>(replacement);
+            VirtualProtect(&slots->u1.Function, sizeof(slots->u1.Function), old, &old);
+            return previous;
+        }
+    }
+    return nullptr;
+}
 
 uint8_t* camera() { return static_cast<uint8_t*>(rfg::addr(r::Rfg_camera)); }
 bool held() {
@@ -453,6 +499,14 @@ bool install(const Config& cfg) {
     if (g_test) ok &= screenshot::install();
     if (!ok) return false;
     session::add_frame_callback(&on_frame);
+    if (rfg::build() == rfg::openrfg64::build_index()) {
+        o_async_key = reinterpret_cast<AsyncKeyFn>(
+            patch_import("user32.dll", "GetAsyncKeyState", reinterpret_cast<void*>(&d_async_key)));
+        if (o_async_key)
+            LOG("fly camera: the game's own reads of F10 (its slew camera) and of key %d kept up while it runs", g_key);
+        else
+            LOG("fly camera: the game imports no GetAsyncKeyState (no slew camera of its own on F10 to keep off)");
+    }
     g_available = !g_test;
     if (g_test)
         LOG("fly camera test armed: a scripted flight 15 s into gameplay, screenshots fly_*.png");

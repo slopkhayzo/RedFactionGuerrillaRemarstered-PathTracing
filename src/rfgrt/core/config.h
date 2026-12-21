@@ -268,6 +268,12 @@ struct Config {
     bool fly_camera_hide_hud = true;  // FlyCamera.HideHud: the HUD hidden while flying
     bool test_fly_camera = false;     // Test.FlyCamera: one scripted flight 15 s into gameplay, its checks logged, with
                                       // pictures fly_*.png in the run folder
+    // Screenshot (dev/screenshot_key.h): a key that saves the frame on screen, at full size, as a PNG. Off in the code,
+    // F12 in the release settings.
+    int screenshot_key = 0;                       // Screenshot.Key (a virtual-key code; 0: none)
+    std::wstring screenshot_folder;               // Screenshot.Folder (empty: "screenshots" next to the game's program)
+    std::vector<double> test_screenshot_key_at;   // Test.ScreenshotKeyAt: as if the key were pressed at these gameplay
+                                                  // seconds (into the run folder's screenshots\ unless a folder is set)
 };
 
 Config load_config(const std::wstring& ini_path);

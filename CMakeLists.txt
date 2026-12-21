@@ -162,6 +162,7 @@ add_library(rfgrt SHARED
     src/rfgrt/test/automation.cpp
     src/rfgrt/test/input_script.cpp
     src/rfgrt/dev/fly_camera.cpp
+    src/rfgrt/dev/screenshot_key.cpp
     src/rfgrt/game/input_poll.cpp
     src/rfgrt/render/d3d_state.cpp
     src/rfgrt/render/seam.cpp
@@ -199,7 +200,7 @@ target_include_directories(rfgrt PRIVATE src/rfgrt src/shared ${SHADER_OUT})
 target_compile_definitions(rfgrt PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE RFGRT_VERSION="${PROJECT_VERSION}")
 target_compile_options(rfgrt PRIVATE /W4 /permissive- /utf-8 /Zi)
 target_link_options(rfgrt PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF /INCREMENTAL:NO)
-target_link_libraries(rfgrt PRIVATE minhook d3d11 dxgi)
+target_link_libraries(rfgrt PRIVATE minhook d3d11 dxgi windowscodecs ole32)  # (WIC: the screenshot key's PNGs)
 if(RFGRT_X64)
     target_compile_definitions(rfgrt PRIVATE RFGRT_LOCAL_CORE)
     target_link_libraries(rfgrt PRIVATE rtcore d3d12)  # (d3d12: the presenter's own device, present/presenter.cpp)
