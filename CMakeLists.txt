@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(rfgrt VERSION 0.1.18 LANGUAGES C CXX)
+project(rfgrt VERSION 0.2.0 LANGUAGES C CXX)
 
 # One source tree, two architectures (configure each in its own build folder, tools\build.ps1 does both):
 #   Win32 (build-x86): rfgrt.asi for today's 32-bit rfg.exe; its ray tracing core runs in rfgrt_host.exe.
