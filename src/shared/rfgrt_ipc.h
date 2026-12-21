@@ -27,7 +27,7 @@
 namespace rfgrt_ipc {
 
 constexpr uint32_t kMagic = 0x54524652;  // "RFRT"
-constexpr uint32_t kVersion = 45;  // 45 (VOM): Block.fog_lights_surfaces; 44 (VOM): Block.fog_bounce; 43 (VOM): SlotHeader.traced_lights; 42 (VOM): MeshAdd's vertex normals (kMeshNormals); 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
+constexpr uint32_t kVersion = 47;  // 47 (VOM): Block.fog_lights; 46 (VOM): Block.fog_lights_history; 45 (VOM): Block.fog_lights_surfaces; 44 (VOM): Block.fog_bounce; 43 (VOM): SlotHeader.traced_lights; 42 (VOM): MeshAdd's vertex normals (kMeshNormals); 41: Block.fog_sky_haze; 38: MaterialEntry.gloss; 39: Block.fog_dust, fog_dust_light; 40: view_tint_handle, glass_tint
 constexpr uint32_t kMaxLightMasks = 16;  // shadow masks of dynamic lights a frame
 
 enum HostState : int32_t {
@@ -250,6 +250,12 @@ struct Block {
     // OpenRFG (VOM) Fog.LightsSurfaces: how much the fog's light lights the surfaces around it (gi_trace.hlsl fog_along:
     // the GI's rays through the previous frame's fog grid, its light on the way; 0: none)
     float fog_lights_surfaces;
+    // OpenRFG (VOM) Fog.LightsHistory: the most frames the emitters' and the lights' light in the fog is averaged over
+    // (fog_inject.hlsl: a flash lights the fog while it lasts); 0: as the rest of its light (fog_history)
+    int32_t fog_lights_history;
+    // OpenRFG (VOM) Fog.Lights: how much the emitters and the lights light the fog (emitters.hlsli emitter_light_air;
+    // 1 as traced, 0 none)
+    float fog_lights;
 };
 
 static_assert(sizeof(Block) % 8 == 0, "fixed layout");

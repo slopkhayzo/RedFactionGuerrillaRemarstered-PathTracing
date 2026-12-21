@@ -36,6 +36,13 @@ inline T& field(void* object, uint32_t offset) {
     return *reinterpret_cast<T*>(static_cast<uint8_t*>(object) + offset);
 }
 
+// A one-bit field of the struct at `offset` in `object`, by its `bit` entry (tools/symbols.txt: its place in that struct
+// in bits): bit(vehicle, rfg::off::Vehicle_flags, rfg::off::VehicleFlags_headlightsOn).
+inline bool bit(const void* object, uint32_t offset, uint32_t place) {
+    const uint32_t b = offset * 8 + place;
+    return ((static_cast<const uint8_t*>(object)[b >> 3] >> (b & 7)) & 1) != 0;
+}
+
 const char* game_state_name(int value);
 
 inline int gameseq_get_state() { return fn<int(__cdecl*)()>(rva::gameseq_get_state)(); }

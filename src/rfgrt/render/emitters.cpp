@@ -209,7 +209,7 @@ void write(rfgrt_frame::SlotHeader* h, const float offset[3], const float camera
                 snprintf(kind, sizeof(kind), "glowing mesh (texture %u, strength %.2f)", mesh_info[size_t(c.what)].first,
                          mesh_info[size_t(c.what)].second);
             else if (c.what == -1)
-                snprintf(kind, sizeof(kind), "%s", c.e.range == 15.0f ? "corona" : "particles");
+                snprintf(kind, sizeof(kind), "%s", c.bitmap != -1 ? "corona" : "particles");
             else
                 snprintf(kind, sizeof(kind), "glowing mesh");
             at += size_t(snprintf(line + at, sizeof(line) - at, "%s%s %.1f m away (%.1f m up), light (%.2f %.2f %.2f), radius %.2f m",
@@ -252,7 +252,12 @@ extern "C" __declspec(dllexport) int rfgrt_emitters_on() { return emitters::enab
 // OpenRFG64: the same with the texture it is drawn with (a corona's bitmap handle: its hue tints the light), -1 none.
 extern "C" __declspec(dllexport) void rfgrt_add_emitter_textured(const float* position, const float* color, float radius,
                                                                  float range, const void* key, int bitmap) {
-    using namespace emitters;
+    emitters::push(position, color, radius, range, key, bitmap);
+}
+
+namespace emitters {
+
+void push(const float position[3], const float color[3], float radius, float range, const void* key, int bitmap) {
     if (!g_on || !position || !color || !active::on()) return;
     if (!std::isfinite(position[0] + position[1] + position[2] + color[0] + color[1] + color[2] + radius + range)) return;
     // a zero colour is still pushed: it is drawn switched off (a blinking beacon), and its held light goes out (write)
@@ -266,3 +271,5 @@ extern "C" __declspec(dllexport) void rfgrt_add_emitter_textured(const float* po
     if (g_pushed.size() < 4096) g_pushed[key] = p;
     g_pushes.fetch_add(1, std::memory_order_relaxed);
 }
+
+}  // namespace emitters

@@ -137,6 +137,9 @@ Config load_config(const std::wstring& ini) {
     c.tonemap_filmic_exposure = std::clamp(get_double(ini, L"Tonemap", L"FilmicExposure", 1.0), 0.25, 4.0);
     c.particles_always_on_top_with_sky = get_int(ini, L"Particles", L"AlwaysOnTopWithSky", 1) != 0;
     c.particles_with_sky_effects = narrow(get_string(ini, L"Particles", L"WithSkyEffects", L"env_gust,env_dust_camera"));
+    c.particles_lights = get_int(ini, L"Particles", L"Lights", 1) != 0;
+    c.particles_light_brightness = get_double(ini, L"Particles", L"LightBrightness", 1.0);
+    c.particles_no_light_effects = narrow(get_string(ini, L"Particles", L"NoLightEffects", L"news_kiosk,_screen_,_scrn_"));
     c.fog_sun_share = get_double(ini, L"Fog", L"SunShare", 0.65);
     c.fog_anisotropy = get_double(ini, L"Fog", L"Anisotropy", 0.25);
     c.fog_near = get_double(ini, L"Fog", L"Near", 0.5);
@@ -150,6 +153,8 @@ Config load_config(const std::wstring& ini) {
     c.fog_sky_haze = get_int(ini, L"Fog", L"SkyHaze", 1) != 0;
     c.fog_bounce = get_double(ini, L"Fog", L"Bounce", 0.0);  // OpenRFG (VOM)
     c.fog_lights_surfaces = get_double(ini, L"Fog", L"LightsSurfaces", 0.0);  // OpenRFG (VOM)
+    c.fog_lights_history = get_int(ini, L"Fog", L"LightsHistory", 0);  // OpenRFG (VOM)
+    c.fog_lights = get_double(ini, L"Fog", L"Lights", 1.0);  // OpenRFG (VOM)
     c.gi_denoiser = get_int(ini, L"GI", L"Denoiser", 2);
     c.dlss_mode = get_int(ini, L"DLSS", L"Mode", 1);
     c.fg_enabled = get_int(ini, L"FrameGeneration", L"Enabled", 0) != 0;
@@ -174,10 +179,13 @@ Config load_config(const std::wstring& ini) {
     c.lights_max = get_int(ini, L"Lights", L"Max", 16);
     c.lights_fixture = get_double(ini, L"Lights", L"Fixture", 0.3);
     c.lights_path_traced = get_int(ini, L"Lights", L"PathTraced", 0) != 0;
+    c.lights_headlights = get_int(ini, L"Lights", L"Headlights", 4);
+    c.lights_headlight_brightness = get_double(ini, L"Lights", L"HeadlightBrightness", 1.6);
     c.auto_load_save = get_int(ini, L"Test", L"AutoLoadSave", 0) != 0;
     c.block_save_writes = get_int(ini, L"Test", L"BlockSaveWrites", 0) != 0;
     c.god_mode = get_int(ini, L"Test", L"GodMode", 0) != 0;
     c.ignore_focus = get_int(ini, L"Test", L"IgnoreFocus", 0) != 0;
+    c.test_headlights_always = get_int(ini, L"Test", L"HeadlightsAlways", 0) != 0;
     c.exit_after_main_menu_s = get_int(ini, L"Test", L"ExitAfterMainMenuSeconds", 0);
     c.exit_after_gameplay_s = get_int(ini, L"Test", L"ExitAfterGameplaySeconds", 0);
     c.quit_after_gameplay_s = get_int(ini, L"Test", L"QuitAfterGameplaySeconds", 0);
@@ -199,26 +207,47 @@ Config load_config(const std::wstring& ini) {
     c.glass_refl_at = get_list(ini, L"Test", L"GlassReflectionsAt");
     c.vehicle_glass_at = get_list(ini, L"Test", L"VehicleGlassAt");
     c.wrecking_crew = narrow(get_string(ini, L"Test", L"WreckingCrew", L""));
+    c.fly_camera = get_int(ini, L"FlyCamera", L"Enabled", 0) != 0;
+    c.fly_camera_key = get_int(ini, L"FlyCamera", L"Key", 0x79);
+    if (c.fly_camera_key < 1 || c.fly_camera_key > 0xFE) c.fly_camera_key = 0x79;
+    c.fly_camera_speed = get_int(ini, L"FlyCamera", L"Speed", 10);
+    if (c.fly_camera_speed < 1) c.fly_camera_speed = 1;
+    c.fly_camera_look_speed = get_int(ini, L"FlyCamera", L"LookSpeed", 100);
+    if (c.fly_camera_look_speed < 1) c.fly_camera_look_speed = 1;
+    c.fly_camera_hide_hud = get_int(ini, L"FlyCamera", L"HideHud", 1) != 0;
+    c.test_fly_camera = get_int(ini, L"Test", L"FlyCamera", 0) != 0;
+    c.screenshot_key = get_int(ini, L"Screenshot", L"Key", 0);
+    if (c.screenshot_key < 0 || c.screenshot_key > 0xFE) c.screenshot_key = 0;
+    c.screenshot_folder = get_string(ini, L"Screenshot", L"Folder", L"");
+    c.test_screenshot_key_at = get_list(ini, L"Test", L"ScreenshotKeyAt");
     return c;
 }
 
 std::string describe(const Config& c) {
-    char buf[2048];
-    std::string shots;
+    char buf[6144];
+    std::string shots, key_shots;
     for (double s : c.shots_at) {
         char t[32];
         snprintf(t, sizeof(t), "%s%g", shots.empty() ? "" : ",", s);
         shots += t;
     }
+    for (double s : c.test_screenshot_key_at) {
+        char t[32];
+        snprintf(t, sizeof(t), "%s%g", key_shots.empty() ? "" : ",", s);
+        key_shots += t;
+    }
     snprintf(buf, sizeof(buf),
              "Enabled=%d KeepSessions=%d | Render: ClbPattern=%d PatternFromSeconds=%g SkipCascades=%d DebugView=%d | Host: Enabled=%d "
-             "Mode=%d Path=%s RingMB=%d WaitMs=%g | Mirror: Enabled=%d MaxInstances=%d Skinning=%d Glass=%d TerrainChunks=%d TlasFastTrace=%d | Shadows: Rays=%d SunAngle=%g FilterRadius=%d History=%d Specular=%g TerminatorSkip=%g | AO: Enabled=%d Rays=%d Radius=%g WithGI=%d | GI: Enabled=%d Debug=%d Rays=%d Length=%g Albedo=%g Textures=%d History=%d FilterRadius=%d Bounce=%g SunBounceAlbedo=%g ShadeBounceAlbedo=%g ScreenLight=%g Sky=%g SkyDrawn=%g Cache=%d Glass=%d FrostedGlass=%d WindowTint=%d GlassTint=%g RimLight=%g CloudShadows=%d Emissive=%g Glow=%g SelfLit=%g Clamp=%g Emitters=%d EmitterLight=%g EmitterMesh=%g Denoiser=%d | DLSS: Mode=%d | FrameGeneration: Enabled=%d Presenter=%d TestFocus=%d | Menu: Rows=%d | Fog: Enabled=%d SunShare=%g Anisotropy=%g Near=%g History=%d Rays=%d Filter=%d Walls=%d Glass=%d IndoorDust=%g IndoorDustLight=%g SkyHaze=%d Bounce=%g LightsSurfaces=%g (Test.FogDensity %g) | Tonemap: Bloom=%g EyeAdaptationDark=%g Filmic=%g FilmicExposure=%g | Particles: AlwaysOnTopWithSky=%d WithSkyEffects=%s | Reflections: Enabled=%d Length=%g Gloss=%g GlossScale=%g History=%d FilterRadius=%d Glass=%d GlassReflectance=%g GlassOpacity=%g BlurDistance=%g | Lights: Enabled=%d Max=%d Fixture=%g PathTraced=%d | Telemetry: GeometryCensus=%d | Test: AutoLoadSave=%d BlockSaveWrites=%d GodMode=%d IgnoreFocus=%d "
-             "ExitAfterMainMenuSeconds=%d ExitAfterGameplaySeconds=%d QuitAfterGameplaySeconds=%d ExitAfterSeconds=%d ShotsAt=%s KillHostAtSeconds=%g InputScript=%s TimeOfDay=%d DisplayRows=%s MissEvery=%d ProbeKey=0x%X ProbeAt=%g VanillaKey=0x%X WreckingCrew=%s",
+             "Mode=%d Path=%s RingMB=%d WaitMs=%g | Mirror: Enabled=%d MaxInstances=%d Skinning=%d Glass=%d TerrainChunks=%d TlasFastTrace=%d | Shadows: Rays=%d SunAngle=%g FilterRadius=%d History=%d Specular=%g TerminatorSkip=%g | AO: Enabled=%d Rays=%d Radius=%g WithGI=%d | GI: Enabled=%d Debug=%d Rays=%d Length=%g Albedo=%g Textures=%d History=%d FilterRadius=%d Bounce=%g SunBounceAlbedo=%g ShadeBounceAlbedo=%g ScreenLight=%g Sky=%g SkyDrawn=%g Cache=%d Glass=%d FrostedGlass=%d WindowTint=%d GlassTint=%g RimLight=%g CloudShadows=%d Emissive=%g Glow=%g SelfLit=%g Clamp=%g Emitters=%d EmitterLight=%g EmitterMesh=%g Denoiser=%d | DLSS: Mode=%d | FrameGeneration: Enabled=%d Presenter=%d TestFocus=%d | Menu: Rows=%d | Fog: Enabled=%d SunShare=%g Anisotropy=%g Near=%g History=%d Rays=%d Filter=%d Walls=%d Glass=%d IndoorDust=%g IndoorDustLight=%g SkyHaze=%d Bounce=%g LightsSurfaces=%g LightsHistory=%d Lights=%g (Test.FogDensity %g) | Tonemap: Bloom=%g EyeAdaptationDark=%g Filmic=%g FilmicExposure=%g | Particles: AlwaysOnTopWithSky=%d WithSkyEffects=%s Lights=%d LightBrightness=%g NoLightEffects=%s | Reflections: Enabled=%d Length=%g Gloss=%g GlossScale=%g History=%d FilterRadius=%d Glass=%d GlassReflectance=%g GlassOpacity=%g BlurDistance=%g | Lights: Enabled=%d Max=%d Fixture=%g PathTraced=%d Headlights=%d HeadlightBrightness=%g | Telemetry: GeometryCensus=%d | Test: AutoLoadSave=%d BlockSaveWrites=%d GodMode=%d IgnoreFocus=%d "
+             "ExitAfterMainMenuSeconds=%d ExitAfterGameplaySeconds=%d QuitAfterGameplaySeconds=%d ExitAfterSeconds=%d ShotsAt=%s KillHostAtSeconds=%g InputScript=%s TimeOfDay=%d DisplayRows=%s MissEvery=%d ProbeKey=0x%X ProbeAt=%g VanillaKey=0x%X WreckingCrew=%s FlyCamera=%d ScreenshotKeyAt=%s | FlyCamera: Enabled=%d Key=0x%X Speed=%d LookSpeed=%d HideHud=%d | Screenshot: Key=0x%X Folder=%s",
              c.enabled, c.keep_sessions, c.clb_pattern, c.pattern_from_s, c.skip_cascades, c.debug_view, c.host_enabled, c.host_mode,
-             c.host_path.empty() ? "(default)" : narrow(c.host_path).c_str(), c.ring_mb, c.host_wait_ms, c.mirror_enabled, c.max_instances, c.skinning, c.glass, c.terrain_chunks, c.tlas_fast_trace, c.shadow_rays, c.shadow_sun_angle, c.shadow_filter_radius, c.shadow_history, c.shadow_specular, c.shadow_terminator_skip, c.ao_enabled, c.ao_rays, c.ao_radius, c.ao_with_gi, c.gi_enabled, c.gi_debug, c.gi_rays, c.gi_length, c.gi_albedo, c.gi_textures, c.gi_history, c.gi_filter_radius, c.gi_bounce, c.gi_sun_bounce_albedo, c.gi_shade_bounce_albedo, c.gi_screen_light, c.gi_sky, c.gi_sky_drawn, c.gi_cache, c.gi_glass, c.gi_frosted_glass, c.gi_window_tint, c.gi_glass_tint, c.gi_rim_light, int(c.gi_cloud_shadows), c.gi_emissive, c.gi_glow, c.gi_self_lit, c.gi_clamp, int(c.gi_emitters), c.gi_emitter_light, c.gi_emitter_mesh, c.gi_denoiser, c.dlss_mode, int(c.fg_enabled), int(c.fg_presenter), int(c.fg_test_focus), int(c.menu_rows), c.fog_enabled, c.fog_sun_share, c.fog_anisotropy, c.fog_near, c.fog_history, c.fog_rays, int(c.fog_filter), int(c.fog_walls), int(c.fog_glass), c.fog_indoor_dust, c.fog_indoor_dust_light, int(c.fog_sky_haze), c.fog_bounce, c.fog_lights_surfaces, c.test_fog_density, c.tonemap_bloom, c.tonemap_eye_adaptation_dark, c.tonemap_filmic, c.tonemap_filmic_exposure, int(c.particles_always_on_top_with_sky), c.particles_with_sky_effects.c_str(), c.refl_enabled, c.refl_length, c.refl_gloss, c.refl_gloss_scale, c.refl_history, c.refl_filter_radius, c.refl_glass, c.refl_glass_f0, c.refl_glass_opacity, c.refl_blur_distance, c.lights_enabled, c.lights_max, c.lights_fixture, int(c.lights_path_traced), c.geometry_census, c.auto_load_save, c.block_save_writes,
+             c.host_path.empty() ? "(default)" : narrow(c.host_path).c_str(), c.ring_mb, c.host_wait_ms, c.mirror_enabled, c.max_instances, c.skinning, c.glass, c.terrain_chunks, c.tlas_fast_trace, c.shadow_rays, c.shadow_sun_angle, c.shadow_filter_radius, c.shadow_history, c.shadow_specular, c.shadow_terminator_skip, c.ao_enabled, c.ao_rays, c.ao_radius, c.ao_with_gi, c.gi_enabled, c.gi_debug, c.gi_rays, c.gi_length, c.gi_albedo, c.gi_textures, c.gi_history, c.gi_filter_radius, c.gi_bounce, c.gi_sun_bounce_albedo, c.gi_shade_bounce_albedo, c.gi_screen_light, c.gi_sky, c.gi_sky_drawn, c.gi_cache, c.gi_glass, c.gi_frosted_glass, c.gi_window_tint, c.gi_glass_tint, c.gi_rim_light, int(c.gi_cloud_shadows), c.gi_emissive, c.gi_glow, c.gi_self_lit, c.gi_clamp, int(c.gi_emitters), c.gi_emitter_light, c.gi_emitter_mesh, c.gi_denoiser, c.dlss_mode, int(c.fg_enabled), int(c.fg_presenter), int(c.fg_test_focus), int(c.menu_rows), c.fog_enabled, c.fog_sun_share, c.fog_anisotropy, c.fog_near, c.fog_history, c.fog_rays, int(c.fog_filter), int(c.fog_walls), int(c.fog_glass), c.fog_indoor_dust, c.fog_indoor_dust_light, int(c.fog_sky_haze), c.fog_bounce, c.fog_lights_surfaces, c.fog_lights_history, c.fog_lights, c.test_fog_density, c.tonemap_bloom, c.tonemap_eye_adaptation_dark, c.tonemap_filmic, c.tonemap_filmic_exposure, int(c.particles_always_on_top_with_sky), c.particles_with_sky_effects.c_str(), int(c.particles_lights), c.particles_light_brightness, c.particles_no_light_effects.c_str(), c.refl_enabled, c.refl_length, c.refl_gloss, c.refl_gloss_scale, c.refl_history, c.refl_filter_radius, c.refl_glass, c.refl_glass_f0, c.refl_glass_opacity, c.refl_blur_distance, c.lights_enabled, c.lights_max, c.lights_fixture, int(c.lights_path_traced), c.lights_headlights, c.lights_headlight_brightness, c.geometry_census, c.auto_load_save, c.block_save_writes,
              c.god_mode, c.ignore_focus, c.exit_after_main_menu_s, c.exit_after_gameplay_s, c.quit_after_gameplay_s, c.exit_after_s, shots.c_str(),
              c.kill_host_at_s, c.input_script.empty() ? "(none)" : narrow(c.input_script).c_str(), c.time_of_day,
              c.test_display_rows.empty() ? "(none)" : c.test_display_rows.c_str(),
-             c.test_miss_every, c.probe_key, c.probe_at_s, c.vanilla_key, c.wrecking_crew.empty() ? "(none)" : c.wrecking_crew.c_str());
+             c.test_miss_every, c.probe_key, c.probe_at_s, c.vanilla_key, c.wrecking_crew.empty() ? "(none)" : c.wrecking_crew.c_str(),
+             int(c.test_fly_camera), key_shots.empty() ? "(none)" : key_shots.c_str(), int(c.fly_camera), c.fly_camera_key,
+             c.fly_camera_speed, c.fly_camera_look_speed, int(c.fly_camera_hide_hud), c.screenshot_key,
+             c.screenshot_folder.empty() ? "(default)" : narrow(c.screenshot_folder).c_str());
     return buf;
 }

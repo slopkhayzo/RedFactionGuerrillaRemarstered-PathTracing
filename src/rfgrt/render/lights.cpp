@@ -19,6 +19,7 @@
 #include "mirror/traced_lights.h"
 #include "patch/light_pass.h"
 #include "render/gi.h"
+#include "render/headlights.h"
 #include "rfgrt_ipc.h"
 #include "rt/link.h"
 
@@ -54,7 +55,7 @@ uint32_t g_seen_count = 0;
 // render_lighting_passes does, through rfgrt_scene_lights): the lighting passes' hook does it, as VOM does
 // (mirror/traced_lights.h). Render thread only.
 bool g_hand_over = false;
-uint64_t g_ho_calls = 0, g_ho_with = 0, g_ho_taken = 0, g_ho_most = 0, g_ho_visible = 0, g_ho_crowded = 0;
+uint64_t g_ho_calls = 0, g_ho_with = 0, g_ho_taken = 0, g_ho_most = 0, g_ho_visible = 0, g_ho_crowded = 0, g_ho_headlights = 0;
 
 std::atomic<uint64_t> g_patched{0}, g_reads_shadow{0}, g_unsupported{0};
 std::atomic<uint64_t> g_bound_mask{0}, g_bound_white{0};
@@ -174,29 +175,36 @@ bool set_list(uint8_t* list, uint8_t* const* entries, int count) {
 
 // Lights.PathTraced where the game does not hand its lights over (g_hand_over): as VOM's render_lighting_passes does,
 // the nearest kMaxTracedLights visible point and spot lights (the main light aside) go to the path tracer
-// (traced_lights::add) and the passes are drawn without them: the list keeps the rest for the call. Returns the list's
-// count as it was, its entries in `saved` to put back after the passes; -1 when the list was left as it is.
+// (traced_lights::add) and the passes are drawn without them: the list keeps the rest for the call. The cars' headlights
+// (Lights.Headlights, render/headlights.h) are among them, nearest first with the rest, without a pass to leave out.
+// Returns the list's count as it was, its entries in `saved` to put back after the passes; -1 when the list was left as it
+// is.
 int hand_over(uint8_t* scene_renderer, uint8_t* camera, uint8_t* main_light, uint8_t** saved) {
     ++g_ho_calls;
     uint8_t* list = scene_renderer + rfg::off::SceneRenderer_visibleLights;
     float cam[3];
     if (!camera || !read_position(camera, cam)) return -1;
+    rfgrt_scene_light spots[headlights::kMaxSpots];
+    const uint32_t spot_count = headlights::collect(cam, spots, headlights::kMaxSpots);
     const int count = rfg::field<int>(list, rfg::off::LightList_count);
     uint8_t** data = rfg::field<uint8_t**>(list, rfg::off::LightList_data);
-    if (!data || count <= 0) {
-        traced_lights::add(nullptr, 0);
-        return -1;
-    }
-    if (count > int(kMaxCandidates)) {  // more than can be put back: the passes draw them all
-        ++g_ho_crowded;
+    if (!data || count <= 0 || count > int(kMaxCandidates)) {
+        // no visible light, or more than can be put back (the passes draw them all): the headlights alone (none: the
+        // frame's list left as it is)
+        g_ho_crowded += count > int(kMaxCandidates) ? 1 : 0;
+        traced_lights::add(spots, spot_count);
+        g_ho_with += spot_count ? 1 : 0;
+        g_ho_taken += spot_count;
+        g_ho_headlights += spot_count;
+        g_ho_most = uint64_t(spot_count) > g_ho_most ? uint64_t(spot_count) : g_ho_most;
         return -1;
     }
     struct Pick {
         float distance2;
-        int index;
+        int index;  // in the list; -1 for a headlight
         rfgrt_scene_light light;
     };
-    static Pick picks[kMaxCandidates];
+    static Pick picks[kMaxCandidates + headlights::kMaxSpots];
     int n = 0;
     for (int i = 0; i < count; ++i) {
         uint8_t* light = nullptr;
@@ -205,14 +213,23 @@ int hand_over(uint8_t* scene_renderer, uint8_t* camera, uint8_t* main_light, uin
         if (!light || light == main_light) continue;
         if (read_traced(light, cam, &picks[n].light, &picks[n].distance2)) picks[n++].index = i;
     }
+    for (uint32_t s = 0; s < spot_count; ++s) {
+        Pick& p = picks[n++];
+        p.light = spots[s];
+        p.index = -1;
+        p.distance2 = 0.0f;
+        for (int k = 0; k < 3; ++k) p.distance2 += (spots[s].position[k] - cam[k]) * (spots[s].position[k] - cam[k]);
+    }
     g_ho_visible += uint64_t(count);
     const int take = std::min<int>(n, int(rfgrt_frame::kMaxTracedLights));
     std::partial_sort(picks, picks + take, picks + n, [](const Pick& a, const Pick& b) { return a.distance2 < b.distance2; });
     rfgrt_scene_light traced[rfgrt_frame::kMaxTracedLights];
     bool taken[kMaxCandidates] = {};
+    int headlights_taken = 0;
     for (int t = 0; t < take; ++t) {
         traced[t] = picks[t].light;
-        taken[picks[t].index] = true;
+        if (picks[t].index >= 0) taken[picks[t].index] = true;
+        else ++headlights_taken;
     }
     if (!take) {
         traced_lights::add(nullptr, 0);
@@ -229,6 +246,7 @@ int hand_over(uint8_t* scene_renderer, uint8_t* camera, uint8_t* main_light, uin
     traced_lights::add(traced, uint32_t(take));
     ++g_ho_with;
     g_ho_taken += uint64_t(take);
+    g_ho_headlights += uint64_t(headlights_taken);
     g_ho_most = uint64_t(take) > g_ho_most ? uint64_t(take) : g_ho_most;
     return count;
 }
@@ -329,6 +347,8 @@ bool install(const Config& cfg) {
         LOG("lights (Lights.PathTraced): the visible point and spot lights handed over from the game's lighting passes "
             "(the nearest %u, the main light aside), their passes not drawn",
             rfgrt_frame::kMaxTracedLights);
+        // the cars' headlights with them (the game has none of its own)
+        if (!headlights::install(cfg)) LOG("lights (Lights.PathTraced): the headlights' hook failed: no headlights");
     }
     if (!g_on) return ok;
     session::add_flush_handler(&report);
@@ -458,12 +478,12 @@ bool patch_pixel_shader(const void* code, size_t size, std::vector<uint8_t>* out
 void report_hand_over(bool) {
     if (!g_hand_over) return;
     LOG("lights (Lights.PathTraced): the lighting passes ran %llu times with the path tracer on, %llu of them with lights "
-        "handed over: %.1f visible lights a call, %.1f handed over a call with any (%llu at most); %llu calls with more "
-        "visible lights than %u left as they were; %llu unreadable",
+        "handed over: %.1f visible lights a call, %.1f handed over a call with any (%llu at most; headlights %.2f); %llu "
+        "calls with more visible lights than %u left as they were; %llu unreadable",
         static_cast<unsigned long long>(g_ho_calls), static_cast<unsigned long long>(g_ho_with),
         g_ho_calls ? double(g_ho_visible) / double(g_ho_calls) : 0.0, g_ho_with ? double(g_ho_taken) / double(g_ho_with) : 0.0,
-        static_cast<unsigned long long>(g_ho_most), static_cast<unsigned long long>(g_ho_crowded), kMaxCandidates,
-        static_cast<unsigned long long>(g_faults));
+        static_cast<unsigned long long>(g_ho_most), g_ho_with ? double(g_ho_headlights) / double(g_ho_with) : 0.0,
+        static_cast<unsigned long long>(g_ho_crowded), kMaxCandidates, static_cast<unsigned long long>(g_faults));
 }
 
 void report(bool) {

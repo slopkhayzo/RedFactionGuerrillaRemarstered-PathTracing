@@ -143,6 +143,8 @@ def main():
     if with_fg:
         licenses['NVIDIA-Streamline-LICENSE.txt'] = os.path.join('third_party', 'streamline', 'license.txt')
         licenses['NVIDIA-Streamline-3rd-party-licenses.md'] = os.path.join('third_party', 'streamline', '3rd-party-licenses.md')
+        # sl.reflex.dll: NVIDIA Reflex, under NVIDIA's SDK license agreement (Streamline's bin/x64 carries it)
+        licenses['NVIDIA-Reflex-LICENSE.txt'] = os.path.join('third_party', 'streamline', 'bin', 'x64', 'reflex.license.txt')
     for dst, src in licenses.items():
         shutil.copy2(os.path.join(ROOT, src), os.path.join(out, 'rfgrt_licenses', dst))
 
@@ -158,6 +160,10 @@ def main():
     os.makedirs(symbols_dir)
     for key in ('asi', 'asi_pdb', 'host', 'host_pdb'):
         shutil.copy2(files[key], symbols_dir)
+    if with_fg:  # the presenter and its PDB, when the package has it
+        for n in ('rfgrt_present.exe', 'rfgrt_present.pdb'):
+            if os.path.exists(os.path.join(x64, n)):
+                shutil.copy2(os.path.join(x64, n), symbols_dir)
     symbols = os.path.join(dist, f'{name}-symbols.zip')
     zip_dir(symbols_dir, symbols)
     shutil.rmtree(symbols_dir)

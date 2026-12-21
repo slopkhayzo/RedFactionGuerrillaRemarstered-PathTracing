@@ -79,9 +79,9 @@ struct Config {
     // sunlit surfaces' (at most 32 times); at most 0.5, as those bounces feed back; 0: as the game draws them. Equal to
     // GI.SunBounceAlbedo, the rays need not ask whether the sun reaches what they hit.
     double gi_shade_bounce_albedo = 0.2;
-    // The particles that give light (GI.ScreenLight: the screens' particles, as a game with that seam hands them, OpenRFG64
-    // VOM's particle renderer; mirror/screen_quads.h): their light in the GI, times what the game draws them with (1 as drawn;
-    // 0: they light nothing, and none are taken).
+    // The particles that give light (GI.ScreenLight: the screens' particles, as VOM's particle renderer hands them, or the
+    // plugins' particle hook, Particles.NoLightEffects' effects: render/particle_lights.h; mirror/screen_quads.h): their
+    // light in the GI, times what the game draws them with (1 as drawn; 0: they light nothing, and none are taken).
     double gi_screen_light = 1.0;
     double gi_sky_drawn = 1.0;    // the sky rays that get out see: 0 the game's ambient colour, 1 the drawn sky's colour at
                                   // the ambient's brightness, 2 the drawn sky as it is (about 4x darker); between: blends
@@ -151,6 +151,13 @@ struct Config {
     // OpenRFG (VOM) Fog.LightsSurfaces: how much the fog's light lights the surfaces around it (a sunlit shaft the floor
     // and the walls beside it); 0 none, 1 as traced
     double fog_lights_surfaces = 0.0;
+    // OpenRFG (VOM) Fog.LightsHistory: the most frames the light of the emitters and the lights in the fog is averaged
+    // over (fewer: a flash lights the fog while it lasts, the light follows a moving lamp; more: smoother); 0: as
+    // Fog.History
+    int fog_lights_history = 0;
+    // OpenRFG (VOM) Fog.Lights: how much the lamps, the headlights, the fires and the flashes light the fog (the emitters
+    // and the traced lights); 1 as traced, up to 10; 0 none
+    double fog_lights = 1.0;
 
     // [Tonemap] the game's tone mapping while path tracing (the game's own renderer keeps its look): the bloom's strength
     // (1 the game's, 0 none: the glow it spreads around bright parts made a lit hole or window look like a lamp)
@@ -171,6 +178,18 @@ struct Config {
     // the effects (the start of their names, comma separated) whose particles are drawn with the sky too: the wind's
     // gusts and dust devils (env_gust_a/b, env_gust_devil_a), which drift through walls; empty: none
     std::string particles_with_sky_effects = "env_gust,env_dust_camera";
+    // Particles.Lights: in a game whose renderer pushes no emitters itself (rfg.exe, OpenRFG64; VOM's does), the glowing
+    // particles and the coronas light the path tracer's rays and its fog, with shadows (render/particle_lights.h; with
+    // GI.Emitters), and an effect lit that way keeps its own lights off; false: none. Particles.LightBrightness: their
+    // light's scale (1: as bright as VOM's).
+    bool particles_lights = true;
+    double particles_light_brightness = 1.0;
+    // Particles.NoLightEffects: the effects (parts of their names, comma separated) whose particles give none of that light:
+    // the screens (the propaganda kiosks' env_news_kiosk_*, the EDF's computers' env_edf_screen_*, the machines'
+    // *_screen_* and *_scrn_*), layers of large sprites whose picture is in their bitmaps, not in their colours (VOM's
+    // renderer leaves them out too, the path tracer taking their pictures there, as the plugins do: GI.ScreenLight); empty:
+    // none left out.
+    std::string particles_no_light_effects = "news_kiosk,_screen_,_scrn_";
 
     // [Reflections] path-traced reflections in place of the lit shaders' specular ambient (with the core, Host.Mode=3)
     bool refl_enabled = false;
@@ -194,12 +213,20 @@ struct Config {
     // passes not drawn (VOM's renderer hands them over; elsewhere render/lights.cpp's hook does); 0: drawn by the game,
     // shadowed by Lights.Enabled's masks
     bool lights_path_traced = false;
+    // Lights.Headlights: with Lights.PathTraced in a game whose cars have no headlight light (rfg.exe, OpenRFG64), the
+    // nearest this many cars with their headlights lit get a spot light each, as VOM's Dynamic Lights gives its cars at its
+    // default level (render/headlights.h); 0 none. Lights.HeadlightBrightness: their colour's scale (VOM's 1.6).
+    int lights_headlights = 4;
+    double lights_headlight_brightness = 1.6;
 
     // [Test]
     bool auto_load_save = false;  // main menu -> Load Game -> most recent save, without input
     bool block_save_writes = false;
     bool god_mode = false;
     bool ignore_focus = false;    // the game keeps running when its window is not in front (no quick pause)
+    // Test.HeadlightsAlways (Lights.Headlights): a shown car with its engine running counts as lit at any hour, so that a
+    // test drive has one at once (a car made by day turns its headlights on at a random moment of the first night hour)
+    bool test_headlights_always = false;
     int exit_after_main_menu_s = 0;
     int exit_after_gameplay_s = 0;
     int quit_after_gameplay_s = 0;  // the game's own quit at this gameplay second, as from its menu (its shutdown, its
@@ -232,6 +259,21 @@ struct Config {
                                     // accepted: "renderer=0|1,dlss=0..5,fg=0|1" (any of them)
     std::string wrecking_crew;    // Test.WreckingCrew: main menu -> Wrecking Crew -> this map (its file name, as
                                   // wcdlc4, or its index; "current": the menu's) -> the match, instead of a save
+    // FlyCamera (dev/fly_camera.h, from the PhysX project's): a key detaches the drawn view from the game camera and the
+    // keyboard and mouse fly it, for screenshots. Off in the code (the game's own camera only), on in the release settings.
+    bool fly_camera = false;          // FlyCamera.Enabled
+    int fly_camera_key = 0x79;        // FlyCamera.Key: its switch (a virtual-key code; F10)
+    int fly_camera_speed = 10;        // FlyCamera.Speed: metres per second
+    int fly_camera_look_speed = 100;  // FlyCamera.LookSpeed: mouse and arrow-key turning, percent
+    bool fly_camera_hide_hud = true;  // FlyCamera.HideHud: the HUD hidden while flying
+    bool test_fly_camera = false;     // Test.FlyCamera: one scripted flight 15 s into gameplay, its checks logged, with
+                                      // pictures fly_*.png in the run folder
+    // Screenshot (dev/screenshot_key.h): a key that saves the frame on screen, at full size, as a PNG. Off in the code,
+    // F12 in the release settings.
+    int screenshot_key = 0;                       // Screenshot.Key (a virtual-key code; 0: none)
+    std::wstring screenshot_folder;               // Screenshot.Folder (empty: "screenshots" next to the game's program)
+    std::vector<double> test_screenshot_key_at;   // Test.ScreenshotKeyAt: as if the key were pressed at these gameplay
+                                                  // seconds (into the run folder's screenshots\ unless a folder is set)
 };
 
 Config load_config(const std::wstring& ini_path);

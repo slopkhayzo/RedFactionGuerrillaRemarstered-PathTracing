@@ -3,11 +3,15 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <objbase.h>
+#include <wincodec.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/log.h"
@@ -20,7 +24,8 @@ namespace {
 constexpr UINT kMaxWidth = 1280;
 
 std::mutex g_mutex;
-std::wstring g_pending;  // path of the requested screenshot, empty when none
+std::wstring g_pending;       // path of the requested screenshot, empty when none
+std::wstring g_pending_full;  // the same for a full-size one (request_full)
 
 bool(__cdecl* o_end_frame)(uint8_t*);
 void (*g_overlay)(uint8_t*, IDXGISwapChain*) = nullptr;
@@ -101,6 +106,40 @@ bool write_png(const std::wstring& path, const std::vector<uint8_t>& rgb, uint32
     return ok;
 }
 
+// A full-size picture (rows of 8-bit B, G, R) as a compressed PNG through WIC; on a thread of its own.
+void write_png_wic(std::wstring path, std::vector<uint8_t> bgr, uint32_t w, uint32_t h) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* factory = nullptr;
+    IWICStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    WICPixelFormatGUID format = GUID_WICPixelFormat24bppBGR;
+    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr)) hr = factory->CreateStream(&stream);
+    if (SUCCEEDED(hr)) hr = stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE);
+    if (SUCCEEDED(hr)) hr = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+    if (SUCCEEDED(hr)) hr = encoder->Initialize(stream, WICBitmapEncoderNoCache);
+    if (SUCCEEDED(hr)) hr = encoder->CreateNewFrame(&frame, nullptr);
+    if (SUCCEEDED(hr)) hr = frame->Initialize(nullptr);
+    if (SUCCEEDED(hr)) hr = frame->SetSize(w, h);
+    if (SUCCEEDED(hr)) hr = frame->SetPixelFormat(&format);
+    if (SUCCEEDED(hr) && format != GUID_WICPixelFormat24bppBGR) hr = E_FAIL;  // (the PNG encoder takes it as it is)
+    if (SUCCEEDED(hr)) hr = frame->WritePixels(h, w * 3, UINT(bgr.size()), bgr.data());
+    if (SUCCEEDED(hr)) hr = frame->Commit();
+    if (SUCCEEDED(hr)) hr = encoder->Commit();
+    if (frame) frame->Release();
+    if (encoder) encoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+    if (SUCCEEDED(hr)) {
+        LOG("screenshot: %ls (%ux%u)", path.c_str(), w, h);
+    } else {
+        LOG("screenshot: %ls not written (0x%08lX)", path.c_str(), static_cast<unsigned long>(hr));
+        DeleteFileW(path.c_str());
+    }
+    if (SUCCEEDED(co)) CoUninitialize();
+}
+
 float half_to_float(uint16_t h) {
     const uint32_t e = (h >> 10) & 0x1F, m = h & 0x3FF;
     float v = e == 0 ? std::ldexp(float(m), -24) : e == 31 ? 65504.f : std::ldexp(float(m | 0x400), int(e) - 25);
@@ -145,7 +184,7 @@ bool pixel(DXGI_FORMAT fmt, const uint8_t* row, uint32_t x, uint8_t* out) {
     }
 }
 
-void capture(IDXGISwapChain* sc, const std::wstring& path) {
+void capture(IDXGISwapChain* sc, const std::wstring& path, bool full) {
     ID3D11Texture2D* back = nullptr;
     if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&back))) || !back) {
         LOG("screenshot: no D3D11 back buffer");
@@ -183,7 +222,7 @@ void capture(IDXGISwapChain* sc, const std::wstring& path) {
     if (SUCCEEDED(dev->CreateTexture2D(&sd, nullptr, &staging))) {
         ctx->CopyResource(staging, source);
         if (SUCCEEDED(ctx->Map(staging, 0, D3D11_MAP_READ, 0, &m))) {
-            const uint32_t step = (desc.Width + kMaxWidth - 1) / kMaxWidth;
+            const uint32_t step = full ? 1 : (desc.Width + kMaxWidth - 1) / kMaxWidth;
             const uint32_t w = desc.Width / step, h = desc.Height / step;
             std::vector<uint8_t> rgb(size_t(w) * h * 3);
             bool ok = true;
@@ -192,10 +231,14 @@ void capture(IDXGISwapChain* sc, const std::wstring& path) {
                 for (uint32_t x = 0; x < w && ok; ++x) ok = pixel(desc.Format, row, x * step, &rgb[(size_t(y) * w + x) * 3]);
             }
             ctx->Unmap(staging, 0);
-            if (!ok)
+            if (!ok) {
                 LOG("screenshot: back buffer format %d not supported", int(desc.Format));
-            else if (write_png(path, rgb, w, h))
+            } else if (full) {
+                for (size_t i = 0; i + 2 < rgb.size(); i += 3) std::swap(rgb[i], rgb[i + 2]);  // (B, G, R for WIC)
+                std::thread(&write_png_wic, path, std::move(rgb), w, h).detach();
+            } else if (write_png(path, rgb, w, h)) {
                 LOG("screenshot: %ls (%ux%u from %ux%u)", path.c_str(), w, h, desc.Width, desc.Height);
+            }
         }
         staging->Release();
     }
@@ -221,18 +264,20 @@ bool __cdecl d_end_frame(uint8_t* graphics) {
     bool wanted;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
-        wanted = !g_pending.empty();
+        wanted = !g_pending.empty() || !g_pending_full.empty();
     }
     if (wanted && graphics) {
         auto* rsc = rfg::field<uint8_t*>(graphics, rfg::off::GraphicsSystem_pCurrentSwapChain);
         auto* sc = rsc ? rfg::field<IDXGISwapChain*>(rsc, rfg::off::RenderSwapChain_pSwapChain) : nullptr;
         if (sc) {
-            std::wstring path;
+            std::wstring path, full_path;
             {
                 std::lock_guard<std::mutex> lock(g_mutex);
                 path.swap(g_pending);
+                full_path.swap(g_pending_full);
             }
-            if (!path.empty()) capture(sc, path);
+            if (!path.empty()) capture(sc, path, false);
+            if (!full_path.empty()) capture(sc, full_path, true);
         }
     }
     return o_end_frame(graphics);
@@ -254,6 +299,11 @@ bool install() {
 void request(const std::wstring& png_path) {
     std::lock_guard<std::mutex> lock(g_mutex);
     g_pending = png_path;
+}
+
+void request_full(const std::wstring& png_path) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_pending_full = png_path;
 }
 
 }  // namespace screenshot

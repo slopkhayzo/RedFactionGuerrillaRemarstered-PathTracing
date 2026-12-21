@@ -3,6 +3,7 @@
 # fn NAME [@RVA] [as ALIAS]      function (RVA only when the name is overloaded)
 # var NAME [as ALIAS]            global variable
 # field TYPE::MEMBER [as ALIAS]  offset of a struct member (inherited members included)
+# bit TYPE::MEMBER [as ALIAS]    a one-bit field's place in its struct, in bits: its byte offset x 8 + its bit (rfg::bit)
 # size TYPE [as ALIAS]           size of a struct
 # enum NAME                      enum name table
 # Code never hard-codes an address or a layout: a 64-bit rfg.exe will have its own of both.
@@ -31,6 +32,11 @@ var Game_paused_count
 # OpenRFG64: the sky dome's ten colours (object_skybox.cpp: rfg-skybox's Hemisphere_colors), so the core knows the sky
 # from the first frame. Added by hand: 0 in the two retail builds (the core then learns the sky as before).
 fn game_time_of_day_get_skybox_tod_colors
+# OpenRFG64: the time of day's blend (game_time_of_day.cpp's Current_blend): its sources are null before a level's time
+# of day is set and after it is freed, so the sky's colours are asked for only while it is valid. Added by hand: 0 in the
+# two retail builds, found by name in OpenRFG64's PDB.
+var Current_blend
+field TOD_blend_info::blend_valid as TodBlend_valid
 var Update_list_uisave
 var Directory_cache_loaded
 var Main_menu_loading_options
@@ -62,6 +68,26 @@ field keen::InputSystem::controllerInfos as InputSystem_controllerInfos
 size keen::ControllerInfo as ControllerInfo_size
 field keen::ControllerInfo::controllerClass as ControllerInfo_controllerClass
 field human::hflags as human_hflags
+# FlyCamera (dev/fly_camera.cpp, from the PhysX project's): the view drawn is rfg_camera's render_pos and render_orient,
+# with its real_fov, which game_render_setup_frame hands to the render camera (the game's culling frustum made anew for
+# it); the HUD hidden while flying (hud_hide), and its drawing skipped altogether (hud_render: OpenRFG64's draws an FPS
+# counter even with the HUD hidden); single player only. Meanwhile the game's input is released: the controller's buttons
+# up to its type (controllers[0] is at the state's start), the mouse's movement, wheel and buttons, the keys.
+fn game_render_setup_frame
+fn hud_hide
+fn hud_render
+var Rfg_camera
+var Multiplayer
+field rfg_camera::real_fov as Camera_realFov
+field rfg_camera::render_pos as Camera_renderPos
+field rfg_camera::render_orient as Camera_renderOrient
+field rfg_camera::culling_frustum_valid as Camera_cullingValid
+field rfg_camera::real_pos as Camera_realPos
+field rfg_camera::real_orient as Camera_realOrient
+field cached_controller_state::buttons_down as ControllerState_buttons
+field cached_controller_state::controller_type as ControllerState_type
+field cached_mouse_state::relative_move_wheel as MouseState_moveWheel
+field object::pos as Object_pos
 # focus: unattended runs keep playing when the window is not in front (else GS_QUICK_PAUSE)
 fn os_foreground
 var Os_app_active
@@ -261,7 +287,8 @@ fn rl_material::get_texture_data @00111170 as Material_getTextureDataByName
 fn get_dev_texture
 # OpenRFG64: a texture's bitmap entry (bitmap_entry* bm_get_entry(int handle, bool auto_animate)): its file name (the
 # screens' light, by name) and its animation (the frame shown, the frames and their rate). Added by hand while the GOG
-# PDB is not at hand: 0 in the two retail builds (missing there), found by name in OpenRFG64's PDB.
+# PDB was not at hand (0 in the two retail builds); found in it since, for the screens' sprites' animation strips there
+# too (their peg's tiles, below).
 fn bm_get_entry as bm_get_entry
 field bitmap_entry::filename_ptr as BitmapEntry_filename
 field bitmap_entry::current_peg_entry as BitmapEntry_peg
@@ -309,6 +336,112 @@ field rl_light::m_world_matrix as Light_worldMatrix
 field rl_light::m_attenuation_start as Light_attenuationStart
 field rl_light::m_hotspot_size as Light_hotspotSize
 field rl_light::m_hotspot_falloff_size as Light_hotspotFalloffSize
+# Lights.Headlights (render/headlights.h): in a game whose cars have no headlight light (rfg.exe, OpenRFG64: coronas only),
+# each car with its headlights lit gets a spot light for the path tracer, as OpenRFG's Dynamic Lights gives VOM's cars
+# one (vehicle_effects.cpp): where the game updates a car's lights each frame (vehicle_effects_process_lights), from the
+# car's flags and light records, at its headlights' tags (vehicle::get_tag_world_coords)
+fn vehicle_effects_process_lights
+fn vehicle::get_tag_world_coords
+field object::obj_flags as Object_flags
+bit object_flags::_dont_use_me as ObjectFlags_dontUseMe
+field vehicle::rdd as Vehicle_rdd
+field object_stream_resource<vehicle::resource_dependent_data>::m_data as VehicleRdd_data
+field object_stream_resource<vehicle::resource_dependent_data>::m_loaded as VehicleRdd_loaded
+field vehicle::m_flags as Vehicle_flags
+bit vehicle_flags::m_engine_running as VehicleFlags_engineRunning
+bit vehicle_flags::m_headlights_on as VehicleFlags_headlightsOn
+field vehicle::resource_dependent_data::m_num_components as VehicleData_numComponents
+field vehicle::resource_dependent_data::m_components as VehicleData_components
+field vehicle::resource_dependent_data::m_num_vehicle_lights as VehicleData_numLights
+field vehicle::resource_dependent_data::m_vehicle_lights as VehicleData_lights
+size vehicle_component as VehicleComponent_size
+field vehicle_component::m_flags as VehicleComponent_flags
+size vehicle_light as VehicleLight_size
+field vehicle_light::parent_idx as VehicleLight_parent
+field vehicle_light::mesh_light as VehicleLight_meshLight
+field vehicle_light::type as VehicleLight_type
+field vehicle_light::flags as VehicleLight_flags
+bit vehicle_light::vehicle_light_flags::is_broken as VehicleLightFlags_isBroken
+bit vehicle_light::vehicle_light_flags::broken as VehicleLightFlags_broken
+field vehicle_mesh_light::on_mesh_tags as MeshLight_onTags
+field mesh_tags::m_num_tags as MeshTags_num
+
+# Particles.Lights (render/particle_lights.h): in a game that pushes no emitters itself (rfg.exe, OpenRFG64; VOM's renderer
+# does), the glowing particles and the coronas light the path tracer's rays, from where the game draws them (the
+# particles' rl_particle_renderer::render above; the coronas' render_corona_internal, one call a phase: rfg.exe's particle
+# passes call it themselves, its render(renderer, camera, rl_corona_instance*) overload is never called there): an
+# emitter's particles where they are (an iterative one's own colour, size and additive key; a parametric one's the
+# instance's mid-life keys), in its local space when it emits there; a corona's place, colour, intensity, opacity, size and
+# texture. An effect lit that way keeps its own lights off (vfx_effect::update_dynamic_lights): its template's corona count
+# and lights, its emitters' kind and keys. Particles.NoLightEffects' effects (the screens) light nothing: their names.
+fn rl_particle_renderer::render_corona_internal as rl_particle_renderer__render_corona_internal
+field rl_renderable_particles::m_flags as Particles_flags
+field rl_renderable_particles::m_color_correction_matrix_p as Particles_colorCorrection
+field rl_renderable_particles::m_effect_material_percent as Particles_tintShare
+field rl_renderable_particles_instance::m_effect_material_tint as ParticlesInstance_tint
+field rl_renderable_particles_instance::m_parametric_constant_data_p as ParticlesInstance_constants
+field rl_renderable_particles_instance::m_particle_iterative_list as ParticlesInstance_iterative
+field rl_renderable_particles_instance::m_particle_parametric_list as ParticlesInstance_parametric
+field rl_renderable_particles_instance::m_local_emission_position as ParticlesInstance_emissionPosition
+field rl_renderable_particles_instance::m_local_emission_rotation as ParticlesInstance_emissionRotation
+field rl_renderable_particles_instance::m_opacity as ParticlesInstance_opacity
+field pool_list<rl_particle_iterative>::elt as ParticleList_data
+field pool_list<rl_particle_iterative>::num as ParticleList_count
+size rl_particle_iterative as ParticleIterative_size
+size rl_particle_parametric as ParticleParametric_size
+field rl_particle_iterative::position as Particle_position
+field rl_particle_iterative::current_color as ParticleIterative_color
+field rl_particle_iterative::current_size as ParticleIterative_currentSize
+field rl_particle_iterative::current_additive_key as ParticleIterative_additiveKey
+field rl_renderable_particles_instance::parametric_constant_data::m_color_mid_A as ParticleConstants_colorMid
+field rl_renderable_particles_instance::parametric_constant_data::m_size_mid_A as ParticleConstants_sizeMid
+field rl_renderable_particles_instance::parametric_constant_data::m_additive_key_mid_A as ParticleConstants_additiveKeyMid
+field rl_renderable_particles_instance::parametric_constant_data::m_is_local_space as ParticleConstants_localSpace
+field rl_corona_instance::m_position as Corona_position
+field rl_corona_instance::m_color_start as Corona_colorStart
+field rl_corona_instance::m_radius_start as Corona_radiusStart
+field rl_corona_instance::m_intensity_scale as Corona_intensityScale
+field rl_corona_instance::m_infinite_depth as Corona_infiniteDepth
+field rl_corona_instance::m_texture_handle as Corona_texture
+field rl_corona_instance::m_opacity as Corona_opacity
+fn vfx_effect::update_dynamic_lights
+fn rl_light::set_is_visible
+field vfx_effect::m_effect_template_p as VfxEffect_template
+field vfx_effect::m_lights as VfxEffect_lights
+field linked_list_p<rl_light>::m_head_p as LightLinks_head
+field rl_light::next as Light_next
+field vfx_effect_template::vfx_data::num_lights as VfxData_numLights
+field vfx_effect_template::vfx_data::num_coronas as VfxData_numCoronas
+field vfx_effect_template::emitter::is_iterative as VfxEmitter_isIterative
+field vfx_effect_template::emitter::is_always_on_top as VfxEmitter_alwaysOnTop
+field vfx_effect_template::emitter::use_additive_key_value as VfxEmitter_useAdditiveKey
+field vfx_effect_template::emitter::additive_key_start as VfxEmitter_additiveKeyStart
+field vfx_effect_template::emitter::additive_key_mid_A as VfxEmitter_additiveKeyMidA
+field vfx_effect_template::emitter::additive_key_mid_B as VfxEmitter_additiveKeyMidB
+field vfx_effect_template::emitter::additive_key_end as VfxEmitter_additiveKeyEnd
+# The screens' sprites (Particles.NoLightEffects' effects, whose picture is in their bitmaps) to the path tracer as the
+# quads VOM's particle renderer hands it (GI.ScreenLight, mirror/screen_quads.h), from the same hook: an iterative
+# billboard's turn, length, age and random frame; the instance's alternate view (what it faces), clock and animation
+# rate; the emitter's kind and random frames; its material's first texture; that bitmap's animation strip (its peg's
+# tiles, as rl_particle_renderer::set_texture reads them).
+field rl_particle_iterative::rotation_angle as Particle_rotation
+field rl_particle_iterative::time_created as Particle_timeCreated
+field rl_particle_iterative::random as Particle_random
+field rl_particle_iterative::lifetime as Particle_lifetime
+field rl_particle_iterative::current_length as ParticleIterative_currentLength
+field rl_renderable_particles::m_particle_type as Particles_type
+field rl_renderable_particles::m_texture_anim_random_frames as Particles_animRandomFrames
+field rl_renderable_particles_instance::m_alternate_view as ParticlesInstance_alternateView
+field rl_renderable_particles_instance::m_has_alternate_view as ParticlesInstance_hasAlternateView
+field rl_renderable_particles_instance::m_current_elapsed_time as ParticlesInstance_elapsed
+field rl_renderable_particles_instance::m_texture_anim_rate as ParticlesInstance_animRate
+field rl_particle_material_data::num_textures as ParticleMaterial_numTextures
+field rl_particle_material_data::textures as ParticleMaterial_textures
+field gr_shader_texture_ref::tex_ref as ShaderTextureRef_handle
+field gr_shader_texture_ref::tex_stage as ShaderTextureRef_stage
+field peg_entry::anim_tiles_width as PegEntry_tilesWide
+field peg_entry::anim_tiles_height as PegEntry_tilesHigh
+field peg_entry::flags as PegEntry_flags
 
 # the display menu's rows for the plugin's settings (menu/display_rows.h): set_detail_page makes a page's menu (the
 # general page's rows through display_info_update_menu), display_menu_enter opens the display menu, display_hint_callback

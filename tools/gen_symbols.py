@@ -4,10 +4,10 @@ python tools/gen_symbols.py [--list tools/symbols.txt] [--map tools/steam_map.js
                             [--out src/rfgrt/game/rfg_symbols.generated.h]
 
 Adapted from the PhysX project's tools/gen_symbols.py, with struct layouts added: besides function and global addresses,
-the header carries the offset of every struct member and the size of every struct the plugin reads (`field` and
-`size` entries), per build, so the plugin never hard-codes a layout. Today's builds (GOG and Steam) are both 32-bit and
-share their layouts; a 64-bit rfg.exe (the 64-bit port) will add a build with its own addresses and offsets, read from
-its own PDB.
+the header carries the offset of every struct member, the place of every one-bit field and the size of every struct the
+plugin reads (`field`, `bit` and `size` entries), per build, so the plugin never hard-codes a layout. Today's builds
+(GOG and Steam) are both 32-bit and share their layouts; a 64-bit rfg.exe (the 64-bit port) will add a build with its own
+addresses and offsets, read from its own PDB.
 
 The PDB is read with the PhysX project's analysis modules (its research/scripts; set RFGRE_SCRIPTS to use another
 copy). Their tables (procs.tsv, data.tsv, publics.tsv) are created with pdbdump.py when missing. The Steam build ships no
@@ -181,6 +181,16 @@ def main():
             type_name, _, member = name.rpartition('::')
             off, tname = member_offset(type_name, member)
             offs.append((alias or ident(name), off, '%s::%s: %s' % (type_name, member, tname)))
+        elif kind == 'bit':
+            # A one-bit field (tpi names its type type:length@position): its byte offset x 8 + its bit, counted from the
+            # struct's start (rfg::bit reads it).
+            type_name, _, member = name.rpartition('::')
+            off, tname = member_offset(type_name, member)
+            b = re.search(r':(\d+)@(\d+)$', tname)
+            if not b or b.group(1) != '1':
+                sys.exit('%s::%s is not a one-bit field (%s)' % (type_name, member, tname))
+            offs.append((alias or ident(name), off * 8 + int(b.group(2)),
+                         '%s::%s: %s, in bits (byte offset x 8 + bit)' % (type_name, member, tname)))
         elif kind == 'size':
             r = tpi.layout(name)
             if not r:

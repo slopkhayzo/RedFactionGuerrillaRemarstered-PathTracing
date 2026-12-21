@@ -202,6 +202,7 @@ void Skinning::retire(Posed& p) {
 
 void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_frame::SlotHeader* h, uint32_t max_instances,
                       uint32_t max_skins, const Scene& scene, int64_t frame) {
+    ++call_;  // OpenRFG (VOM)
     for (uint32_t i : overridden_) override_[i] = 0;
     overridden_.clear();
     work_.clear();
@@ -242,7 +243,9 @@ void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
             continue;
         }
         Posed& p = posed_[s.key];
-        if (p.last_frame == frame && p.vertices) continue;  // named twice in one frame scene
+        // named twice in one frame scene. OpenRFG (VOM): in this call, not in the frame's number: a frame scene read again
+        // after a torn read has the same number, and every character in it was taken as named already (left out of the TLAS)
+        if (p.named == call_ && p.vertices) continue;
         if (!p.vertices || p.mesh_id != in.mesh_id || p.submesh != in.submesh || p.vertex_count != v.vertex_count) {
             retire(p);
             if (!create(p, v, in.mesh_id, in.submesh)) {
@@ -252,6 +255,7 @@ void Skinning::record(ID3D12GraphicsCommandList4* cl, int slot, const rfgrt_fram
             }
         }
         p.last_frame = frame;
+        p.named = call_;
         cl->SetComputeRootShaderResourceView(0, v.positions);
         cl->SetComputeRootShaderResourceView(1, v.skin);
         cl->SetComputeRootShaderResourceView(2, bones_va + uint64_t(s.first_bone) * sizeof(rfgrt_frame::Bone));

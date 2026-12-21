@@ -36,6 +36,9 @@ inline uint32_t wrecking_crew_match_begin = 0x003A6940;  // Steam 0x003A69B0; wr
 inline uint32_t wrecking_crew_get_map_file_name = 0x00360440;  // Steam 0x003604D0; wrecking_crew_get_map_file_name, 29 bytes: rchar* __cdecl(int)
 inline uint32_t controls_poll = 0x00302170;  // Steam 0x00302230; controls_poll, 439 bytes: void __cdecl()
 inline uint32_t input_poll = 0x00199A20;  // Steam 0x00199B30; input_poll, 1349 bytes: void __cdecl()
+inline uint32_t game_render_setup_frame = 0x003CFBF0;  // Steam 0x003CFBD0; game_render_setup_frame, 3771 bytes: void __cdecl(rl_renderer*)
+inline uint32_t hud_hide = 0x00441AE0;  // Steam 0x00441A90; hud_hide, 34 bytes: void __cdecl(bool)
+inline uint32_t hud_render = 0x0047F410;  // Steam 0x0047F400; hud_render, 479 bytes: void __cdecl()
 inline uint32_t os_foreground = 0x001AD960;  // Steam 0x001ADA70; os_foreground, 12 bytes: bool __cdecl()
 inline uint32_t keen__graphics__endFrame = 0x0086FFF0;  // Steam 0x00870320; keen::graphics::endFrame, 165 bytes: bool __cdecl(keen::GraphicsSystem*)
 inline uint32_t keen__graphics__endCommandBuffer = 0x0085BFC0;  // Steam 0x0085C310; keen::graphics::endCommandBuffer, 45 bytes: void __cdecl(keen::GraphicsSystem*, keen::GraphicsCommandBuffer*)
@@ -65,7 +68,7 @@ inline uint32_t rl_scene__remove_renderable_instance = 0x00137640;  // Steam 0x0
 inline uint32_t matrix__set_angles = 0x001756E0;  // Steam 0x001757E0; matrix::set, 479 bytes: void __thiscall matrix::(float, float, float)
 inline uint32_t resolve_material_handle = 0x000E8ED0;  // Steam 0x000E8F50; resolve_material_handle, 70 bytes: rl_material_base* __cdecl(uint, bool)
 inline uint32_t Material_getTextureDataByName = 0x00111170;  // Steam 0x00111220; rl_material::get_texture_data, 65 bytes: bool __thiscall rl_material::(int*, rchar*)
-inline uint32_t bm_get_entry = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): bitmap_entry* __cdecl(int, bool)
+inline uint32_t bm_get_entry = 0x00163C10;  // Steam 0x00163CE0; bm_get_entry, 134 bytes: bitmap_entry* __cdecl(int, bool)
 inline uint32_t get_dev_texture = 0x000F1DB0;  // Steam 0x000F1E50; get_dev_texture, 115 bytes: rl_dev_texture __cdecl(int)
 inline uint32_t Material_getConstantDataByName = 0x000E8CF0;  // Steam 0x000E8D70; rl_material::get_constant_data, 91 bytes: bool __thiscall rl_material::(float*, rchar*, int)
 inline uint32_t Material_getConstantLocByName = 0x000E8E20;  // Steam 0x000E8EA0; rl_material::get_constant_loc, 49 bytes: int __thiscall rl_material::(rchar*)
@@ -75,6 +78,11 @@ inline uint32_t game_render_get_TOD_light = 0x003C2940;  // Steam 0x003C2960; ga
 inline uint32_t rl_renderer__set_light = 0x000F2AB0;  // Steam 0x000F2B50; rl_renderer::set_light, 330 bytes: void __thiscall rl_renderer::(rl_light*, bool)
 inline uint32_t rl_scene_renderer__render_lighting_passes = 0x0014DB40;  // Steam 0x0014DC00; rl_scene_renderer::render_lighting_passes, 1121 bytes: void __thiscall rl_scene_renderer::(rl_renderer*, rl_camera*, rl_light*, rl_batched_pass*, rl_renderable_instance**, uint, bool)
 inline uint32_t set_detail_page = 0x00502440;  // Steam 0x005024F0; set_detail_page, 1245 bytes: void __cdecl(enum detail_option_pages)
+inline uint32_t vehicle_effects_process_lights = 0x0077D560;  // Steam 0x0077D960; vehicle_effects_process_lights, 1692 bytes: void __cdecl(vehicle*)
+inline uint32_t vehicle__get_tag_world_coords = 0x00765090;  // Steam 0x00765480; vehicle::get_tag_world_coords, 223 bytes: bool __thiscall vehicle::(int, vector*, matrix*, vector*, matrix*)
+inline uint32_t rl_particle_renderer__render_corona_internal = 0x0012A930;  // Steam 0x0012A9F0; rl_particle_renderer::render_corona_internal, 2187 bytes: void __thiscall rl_particle_renderer::(rl_renderer*, rl_camera*, rl_corona_instance*, int)
+inline uint32_t vfx_effect__update_dynamic_lights = 0x008A3B10;  // Steam 0x008A3E60; vfx_effect::update_dynamic_lights, 1589 bytes: void __thiscall vfx_effect::()
+inline uint32_t rl_light__set_is_visible = 0x003C01A0;  // Steam 0x003C0220; rl_light::set_is_visible, 30 bytes: void __thiscall rl_light::(bool)
 inline uint32_t display_menu_enter = 0x0050F670;  // Steam 0x0050F800; display_menu_enter, 500 bytes: void __cdecl(enum game_state)
 inline uint32_t display_hint_callback = 0x00501FD0;  // Steam 0x00502080; display_hint_callback, 389 bytes: void __cdecl(enum hint_type)
 inline uint32_t changes_made = 0x004AFAA0;  // Steam 0x004AFAA0; changes_made, 119 bytes: bool __cdecl()
@@ -92,6 +100,7 @@ inline uint32_t Main_menu_auto_catch_done = 0x02802571;  // Steam 0x02803571; bo
 inline uint32_t Num_saved_games = 0x0280711C;  // Steam 0x0280811C; int
 inline uint32_t Game_paused_count = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): volatile int
 inline uint32_t game_time_of_day_get_skybox_tod_colors = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): void __cdecl(rl_color_float*)
+inline uint32_t Current_blend = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): TOD_blend_info
 inline uint32_t Update_list_uisave = 0x0280710B;  // Steam 0x02808128; bool
 inline uint32_t Directory_cache_loaded = 0x021328DF;  // Steam 0x021338DF; bool
 inline uint32_t Main_menu_loading_options = 0x02802578;  // Steam 0x02803578; bool
@@ -102,6 +111,8 @@ inline uint32_t Wrecking_crew_num_maps = 0x01E2868C;  // Steam 0x01E2968C; int
 inline uint32_t Menu_wrecking_crew_info = 0x01266498;  // Steam 0x01267498; wc_shell_info
 inline uint32_t Cached_input_states = 0x018D2720;  // Steam 0x018D3720; cached_input_state[2184 bytes]
 inline uint32_t Next_cached_input_state = 0x01117A38;  // Steam 0x01118A38; uchar
+inline uint32_t Rfg_camera = 0x019E3B50;  // Steam 0x019E4B50; rfg_camera
+inline uint32_t Multiplayer = 0x02BEA588;  // Steam 0x02BEB588; bool
 inline uint32_t Os_app_active = 0x01118591;  // Steam 0x01119591; bool
 inline uint32_t g_game_options_graphicsSystem = 0x02104508;  // Steam 0x02105508; keen::GraphicsSystem*
 inline uint32_t CloudTexture = 0x0177AD30;  // Steam 0x0177BD30; keen::TextureData*
@@ -135,6 +146,7 @@ inline uint32_t Localization_hash = 0x0287EC90;  // Steam 0x0287FC90; data_hash_
 
 // Struct member offsets and struct sizes in the running build (the 32-bit builds share theirs).
 namespace off {
+inline uint32_t TodBlend_valid = 0x0;  // OpenRFG64 only (by hand; tools/symbols.txt): TOD_blend_info::blend_valid: bool
 inline uint32_t WcOptions_mode = 0x0;  // wrecking_crew_options::mode: enum wrecking_crew_modes
 inline uint32_t WcOptions_map_index = 0x8;  // wrecking_crew_options::map_index: int
 inline uint32_t WcShellInfo_state = 0x0;  // wc_shell_info::state: enum wc_menu_states
@@ -148,6 +160,16 @@ inline uint32_t InputSystem_controllerInfos = 0x11AC;  // keen::InputSystem::con
 inline uint32_t ControllerInfo_size = 0x18;  // sizeof(keen::ControllerInfo)
 inline uint32_t ControllerInfo_controllerClass = 0x0;  // keen::ControllerInfo::controllerClass: enum keen::ControllerClass
 inline uint32_t human_hflags = 0xB4;  // human::hflags: human_flags
+inline uint32_t Camera_realFov = 0xBC;  // rfg_camera::real_fov: float
+inline uint32_t Camera_renderPos = 0x10C;  // rfg_camera::render_pos: vector
+inline uint32_t Camera_renderOrient = 0x118;  // rfg_camera::render_orient: matrix
+inline uint32_t Camera_cullingValid = 0x808;  // rfg_camera::culling_frustum_valid: bool
+inline uint32_t Camera_realPos = 0x2C;  // rfg_camera::real_pos: vector
+inline uint32_t Camera_realOrient = 0x50;  // rfg_camera::real_orient: matrix
+inline uint32_t ControllerState_buttons = 0x8;  // cached_controller_state::buttons_down: float[512 bytes]
+inline uint32_t ControllerState_type = 0x324;  // cached_controller_state::controller_type: enum keen::ControllerType
+inline uint32_t MouseState_moveWheel = 0x10;  // cached_mouse_state::relative_move_wheel: float
+inline uint32_t Object_pos = 0x4;  // object::pos: vector
 inline uint32_t GraphicsSystem_pDevice = 0x258;  // keen::GraphicsSystem::pDevice: ID3D11Device*
 inline uint32_t GraphicsSystem_pImmediateContext = 0x25C;  // keen::GraphicsSystem::pImmediateContext: ID3D11DeviceContext*
 inline uint32_t GraphicsSystem_immediateCommandBuffer = 0x2C8;  // keen::GraphicsSystem::immediateCommandBuffer: keen::GraphicsCommandBuffer
@@ -283,6 +305,89 @@ inline uint32_t Light_worldMatrix = 0x8;  // rl_light::m_world_matrix: matrix43
 inline uint32_t Light_attenuationStart = 0xDC;  // rl_light::m_attenuation_start: float
 inline uint32_t Light_hotspotSize = 0xE8;  // rl_light::m_hotspot_size: float
 inline uint32_t Light_hotspotFalloffSize = 0xE4;  // rl_light::m_hotspot_falloff_size: float
+inline uint32_t Object_flags = 0x54;  // object::obj_flags: object_flags
+inline uint32_t ObjectFlags_dontUseMe = 0x17;  // object_flags::_dont_use_me: uchar:1@7, in bits (byte offset x 8 + bit)
+inline uint32_t Vehicle_rdd = 0x9C;  // vehicle::rdd: object_stream_resource<vehicle::resource_dependent_data>
+inline uint32_t VehicleRdd_data = 0x0;  // object_stream_resource<vehicle::resource_dependent_data>::m_data: vehicle::resource_dependent_data
+inline uint32_t VehicleRdd_loaded = 0x3470;  // object_stream_resource<vehicle::resource_dependent_data>::m_loaded: bool
+inline uint32_t Vehicle_flags = 0x3F24;  // vehicle::m_flags: vehicle_flags
+inline uint32_t VehicleFlags_engineRunning = 0xD;  // vehicle_flags::m_engine_running: uint:1@13, in bits (byte offset x 8 + bit)
+inline uint32_t VehicleFlags_headlightsOn = 0x2D;  // vehicle_flags::m_headlights_on: uint:1@13, in bits (byte offset x 8 + bit)
+inline uint32_t VehicleData_numComponents = 0x4;  // vehicle::resource_dependent_data::m_num_components: uint
+inline uint32_t VehicleData_components = 0x8;  // vehicle::resource_dependent_data::m_components: vehicle_component[11616 bytes]
+inline uint32_t VehicleData_numLights = 0x2ED8;  // vehicle::resource_dependent_data::m_num_vehicle_lights: uint
+inline uint32_t VehicleData_lights = 0x2EDC;  // vehicle::resource_dependent_data::m_vehicle_lights: vehicle_light[1120 bytes]
+inline uint32_t VehicleComponent_size = 0xB0;  // sizeof(vehicle_component)
+inline uint32_t VehicleComponent_flags = 0x4C;  // vehicle_component::m_flags: uint
+inline uint32_t VehicleLight_size = 0x38;  // sizeof(vehicle_light)
+inline uint32_t VehicleLight_parent = 0x18;  // vehicle_light::parent_idx: int
+inline uint32_t VehicleLight_meshLight = 0x1C;  // vehicle_light::mesh_light: vehicle_mesh_light*
+inline uint32_t VehicleLight_type = 0x20;  // vehicle_light::type: enum vehicle_light_type
+inline uint32_t VehicleLight_flags = 0x34;  // vehicle_light::flags: vehicle_light::vehicle_light_flags
+inline uint32_t VehicleLightFlags_isBroken = 0x1;  // vehicle_light::vehicle_light_flags::is_broken: bool:1@1, in bits (byte offset x 8 + bit)
+inline uint32_t VehicleLightFlags_broken = 0x2;  // vehicle_light::vehicle_light_flags::broken: bool:1@2, in bits (byte offset x 8 + bit)
+inline uint32_t MeshLight_onTags = 0x60;  // vehicle_mesh_light::on_mesh_tags: mesh_tags
+inline uint32_t MeshTags_num = 0x0;  // mesh_tags::m_num_tags: int
+inline uint32_t Particles_flags = 0x8;  // rl_renderable_particles::m_flags: uint
+inline uint32_t Particles_colorCorrection = 0x1C;  // rl_renderable_particles::m_color_correction_matrix_p: matrix*
+inline uint32_t Particles_tintShare = 0x28;  // rl_renderable_particles::m_effect_material_percent: float
+inline uint32_t ParticlesInstance_tint = 0x20;  // rl_renderable_particles_instance::m_effect_material_tint: rl_color_float
+inline uint32_t ParticlesInstance_constants = 0x30;  // rl_renderable_particles_instance::m_parametric_constant_data_p: rl_renderable_particles_instance::parametric_constant_data*
+inline uint32_t ParticlesInstance_iterative = 0x34;  // rl_renderable_particles_instance::m_particle_iterative_list: pool_list<rl_particle_iterative>
+inline uint32_t ParticlesInstance_parametric = 0x4C;  // rl_renderable_particles_instance::m_particle_parametric_list: pool_list<rl_particle_parametric>
+inline uint32_t ParticlesInstance_emissionPosition = 0x68;  // rl_renderable_particles_instance::m_local_emission_position: vector
+inline uint32_t ParticlesInstance_emissionRotation = 0x74;  // rl_renderable_particles_instance::m_local_emission_rotation: matrix
+inline uint32_t ParticlesInstance_opacity = 0xD0;  // rl_renderable_particles_instance::m_opacity: float
+inline uint32_t ParticleList_data = 0x4;  // pool_list<rl_particle_iterative>::elt: rl_particle_iterative*
+inline uint32_t ParticleList_count = 0xC;  // pool_list<rl_particle_iterative>::num: int
+inline uint32_t ParticleIterative_size = 0x80;  // sizeof(rl_particle_iterative)
+inline uint32_t ParticleParametric_size = 0x40;  // sizeof(rl_particle_parametric)
+inline uint32_t Particle_position = 0x0;  // rl_particle_iterative::position: vector
+inline uint32_t ParticleIterative_color = 0x40;  // rl_particle_iterative::current_color: rl_color_float
+inline uint32_t ParticleIterative_currentSize = 0x58;  // rl_particle_iterative::current_size: float
+inline uint32_t ParticleIterative_additiveKey = 0x60;  // rl_particle_iterative::current_additive_key: float
+inline uint32_t ParticleConstants_colorMid = 0x10;  // rl_renderable_particles_instance::parametric_constant_data::m_color_mid_A: rl_color_float
+inline uint32_t ParticleConstants_sizeMid = 0x98;  // rl_renderable_particles_instance::parametric_constant_data::m_size_mid_A: float
+inline uint32_t ParticleConstants_additiveKeyMid = 0x9C;  // rl_renderable_particles_instance::parametric_constant_data::m_additive_key_mid_A: float
+inline uint32_t ParticleConstants_localSpace = 0xD4;  // rl_renderable_particles_instance::parametric_constant_data::m_is_local_space: float
+inline uint32_t Corona_position = 0x14;  // rl_corona_instance::m_position: vector
+inline uint32_t Corona_colorStart = 0x44;  // rl_corona_instance::m_color_start: rl_color_float
+inline uint32_t Corona_radiusStart = 0x6C;  // rl_corona_instance::m_radius_start: float
+inline uint32_t Corona_intensityScale = 0x8C;  // rl_corona_instance::m_intensity_scale: float
+inline uint32_t Corona_infiniteDepth = 0xB4;  // rl_corona_instance::m_infinite_depth: bool
+inline uint32_t Corona_texture = 0xBC;  // rl_corona_instance::m_texture_handle: int
+inline uint32_t Corona_opacity = 0x114;  // rl_corona_instance::m_opacity: float
+inline uint32_t VfxEffect_template = 0x50;  // vfx_effect::m_effect_template_p: vfx_effect_template*
+inline uint32_t VfxEffect_lights = 0xB8;  // vfx_effect::m_lights: linked_list_p<rl_light>
+inline uint32_t LightLinks_head = 0x0;  // linked_list_p<rl_light>::m_head_p: rl_light*
+inline uint32_t Light_next = 0xC4;  // rl_light::next: rl_light*
+inline uint32_t VfxData_numLights = 0x60;  // vfx_effect_template::vfx_data::num_lights: int
+inline uint32_t VfxData_numCoronas = 0x80;  // vfx_effect_template::vfx_data::num_coronas: int
+inline uint32_t VfxEmitter_isIterative = 0x40;  // vfx_effect_template::emitter::is_iterative: bool
+inline uint32_t VfxEmitter_alwaysOnTop = 0x44;  // vfx_effect_template::emitter::is_always_on_top: bool
+inline uint32_t VfxEmitter_useAdditiveKey = 0x13C;  // vfx_effect_template::emitter::use_additive_key_value: bool
+inline uint32_t VfxEmitter_additiveKeyStart = 0x140;  // vfx_effect_template::emitter::additive_key_start: float
+inline uint32_t VfxEmitter_additiveKeyMidA = 0x150;  // vfx_effect_template::emitter::additive_key_mid_A: float
+inline uint32_t VfxEmitter_additiveKeyMidB = 0x158;  // vfx_effect_template::emitter::additive_key_mid_B: float
+inline uint32_t VfxEmitter_additiveKeyEnd = 0x148;  // vfx_effect_template::emitter::additive_key_end: float
+inline uint32_t Particle_rotation = 0xC;  // rl_particle_iterative::rotation_angle: float
+inline uint32_t Particle_timeCreated = 0x1C;  // rl_particle_iterative::time_created: float
+inline uint32_t Particle_random = 0x20;  // rl_particle_iterative::random: vector4
+inline uint32_t Particle_lifetime = 0x30;  // rl_particle_iterative::lifetime: float
+inline uint32_t ParticleIterative_currentLength = 0x5C;  // rl_particle_iterative::current_length: float
+inline uint32_t Particles_type = 0xC;  // rl_renderable_particles::m_particle_type: enum rl_particle_base::render_type
+inline uint32_t Particles_animRandomFrames = 0x19;  // rl_renderable_particles::m_texture_anim_random_frames: bool
+inline uint32_t ParticlesInstance_alternateView = 0x98;  // rl_renderable_particles_instance::m_alternate_view: matrix43
+inline uint32_t ParticlesInstance_hasAlternateView = 0x1D;  // rl_renderable_particles_instance::m_has_alternate_view: bool
+inline uint32_t ParticlesInstance_elapsed = 0x14;  // rl_renderable_particles_instance::m_current_elapsed_time: float
+inline uint32_t ParticlesInstance_animRate = 0x18;  // rl_renderable_particles_instance::m_texture_anim_rate: float
+inline uint32_t ParticleMaterial_numTextures = 0x6;  // rl_particle_material_data::num_textures: short
+inline uint32_t ParticleMaterial_textures = 0x8;  // rl_particle_material_data::textures: et_ptr_offset<gr_shader_texture_ref,1>
+inline uint32_t ShaderTextureRef_handle = 0x4;  // gr_shader_texture_ref::tex_ref: int
+inline uint32_t ShaderTextureRef_stage = 0x8;  // gr_shader_texture_ref::tex_stage: short
+inline uint32_t PegEntry_tilesWide = 0xC;  // peg_entry::anim_tiles_width: ushort
+inline uint32_t PegEntry_tilesHigh = 0xE;  // peg_entry::anim_tiles_height: ushort
+inline uint32_t PegEntry_flags = 0x12;  // peg_entry::flags: ushort
 }  // namespace off
 
 // Every value above in each build, in the order of kBuilds.
@@ -305,6 +410,9 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::wrecking_crew_get_map_file_name, {0x00360440, 0x003604D0}},
     {&rva::controls_poll, {0x00302170, 0x00302230}},
     {&rva::input_poll, {0x00199A20, 0x00199B30}},
+    {&rva::game_render_setup_frame, {0x003CFBF0, 0x003CFBD0}},
+    {&rva::hud_hide, {0x00441AE0, 0x00441A90}},
+    {&rva::hud_render, {0x0047F410, 0x0047F400}},
     {&rva::os_foreground, {0x001AD960, 0x001ADA70}},
     {&rva::keen__graphics__endFrame, {0x0086FFF0, 0x00870320}},
     {&rva::keen__graphics__endCommandBuffer, {0x0085BFC0, 0x0085C310}},
@@ -334,7 +442,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::matrix__set_angles, {0x001756E0, 0x001757E0}},
     {&rva::resolve_material_handle, {0x000E8ED0, 0x000E8F50}},
     {&rva::Material_getTextureDataByName, {0x00111170, 0x00111220}},
-    {&rva::bm_get_entry, {0x0, 0x0}},
+    {&rva::bm_get_entry, {0x00163C10, 0x00163CE0}},
     {&rva::get_dev_texture, {0x000F1DB0, 0x000F1E50}},
     {&rva::Material_getConstantDataByName, {0x000E8CF0, 0x000E8D70}},
     {&rva::Material_getConstantLocByName, {0x000E8E20, 0x000E8EA0}},
@@ -344,6 +452,11 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::rl_renderer__set_light, {0x000F2AB0, 0x000F2B50}},
     {&rva::rl_scene_renderer__render_lighting_passes, {0x0014DB40, 0x0014DC00}},
     {&rva::set_detail_page, {0x00502440, 0x005024F0}},
+    {&rva::vehicle_effects_process_lights, {0x0077D560, 0x0077D960}},
+    {&rva::vehicle__get_tag_world_coords, {0x00765090, 0x00765480}},
+    {&rva::rl_particle_renderer__render_corona_internal, {0x0012A930, 0x0012A9F0}},
+    {&rva::vfx_effect__update_dynamic_lights, {0x008A3B10, 0x008A3E60}},
+    {&rva::rl_light__set_is_visible, {0x003C01A0, 0x003C0220}},
     {&rva::display_menu_enter, {0x0050F670, 0x0050F800}},
     {&rva::display_hint_callback, {0x00501FD0, 0x00502080}},
     {&rva::changes_made, {0x004AFAA0, 0x004AFAA0}},
@@ -360,6 +473,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Num_saved_games, {0x0280711C, 0x0280811C}},
     {&rva::Game_paused_count, {0x0, 0x0}},
     {&rva::game_time_of_day_get_skybox_tod_colors, {0x0, 0x0}},
+    {&rva::Current_blend, {0x0, 0x0}},
     {&rva::Update_list_uisave, {0x0280710B, 0x02808128}},
     {&rva::Directory_cache_loaded, {0x021328DF, 0x021338DF}},
     {&rva::Main_menu_loading_options, {0x02802578, 0x02803578}},
@@ -370,6 +484,8 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Menu_wrecking_crew_info, {0x01266498, 0x01267498}},
     {&rva::Cached_input_states, {0x018D2720, 0x018D3720}},
     {&rva::Next_cached_input_state, {0x01117A38, 0x01118A38}},
+    {&rva::Rfg_camera, {0x019E3B50, 0x019E4B50}},
+    {&rva::Multiplayer, {0x02BEA588, 0x02BEB588}},
     {&rva::Os_app_active, {0x01118591, 0x01119591}},
     {&rva::g_game_options_graphicsSystem, {0x02104508, 0x02105508}},
     {&rva::CloudTexture, {0x0177AD30, 0x0177BD30}},
@@ -399,6 +515,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::Menu_handle_doptions, {0x0126320C, 0x0126420C}},
     {&rva::Doc_handle_main, {0x012621AC, 0x012631AC}},
     {&rva::Localization_hash, {0x0287EC90, 0x0287FC90}},
+    {&off::TodBlend_valid, {0x0, 0x0}},
     {&off::WcOptions_mode, {0x0, 0x0}},
     {&off::WcOptions_map_index, {0x8, 0x8}},
     {&off::WcShellInfo_state, {0x0, 0x0}},
@@ -412,6 +529,16 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::ControllerInfo_size, {0x18, 0x18}},
     {&off::ControllerInfo_controllerClass, {0x0, 0x0}},
     {&off::human_hflags, {0xB4, 0xB4}},
+    {&off::Camera_realFov, {0xBC, 0xBC}},
+    {&off::Camera_renderPos, {0x10C, 0x10C}},
+    {&off::Camera_renderOrient, {0x118, 0x118}},
+    {&off::Camera_cullingValid, {0x808, 0x808}},
+    {&off::Camera_realPos, {0x2C, 0x2C}},
+    {&off::Camera_realOrient, {0x50, 0x50}},
+    {&off::ControllerState_buttons, {0x8, 0x8}},
+    {&off::ControllerState_type, {0x324, 0x324}},
+    {&off::MouseState_moveWheel, {0x10, 0x10}},
+    {&off::Object_pos, {0x4, 0x4}},
     {&off::GraphicsSystem_pDevice, {0x258, 0x258}},
     {&off::GraphicsSystem_pImmediateContext, {0x25C, 0x25C}},
     {&off::GraphicsSystem_immediateCommandBuffer, {0x2C8, 0x2C8}},
@@ -547,6 +674,89 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&off::Light_attenuationStart, {0xDC, 0xDC}},
     {&off::Light_hotspotSize, {0xE8, 0xE8}},
     {&off::Light_hotspotFalloffSize, {0xE4, 0xE4}},
+    {&off::Object_flags, {0x54, 0x54}},
+    {&off::ObjectFlags_dontUseMe, {0x17, 0x17}},
+    {&off::Vehicle_rdd, {0x9C, 0x9C}},
+    {&off::VehicleRdd_data, {0x0, 0x0}},
+    {&off::VehicleRdd_loaded, {0x3470, 0x3470}},
+    {&off::Vehicle_flags, {0x3F24, 0x3F24}},
+    {&off::VehicleFlags_engineRunning, {0xD, 0xD}},
+    {&off::VehicleFlags_headlightsOn, {0x2D, 0x2D}},
+    {&off::VehicleData_numComponents, {0x4, 0x4}},
+    {&off::VehicleData_components, {0x8, 0x8}},
+    {&off::VehicleData_numLights, {0x2ED8, 0x2ED8}},
+    {&off::VehicleData_lights, {0x2EDC, 0x2EDC}},
+    {&off::VehicleComponent_size, {0xB0, 0xB0}},
+    {&off::VehicleComponent_flags, {0x4C, 0x4C}},
+    {&off::VehicleLight_size, {0x38, 0x38}},
+    {&off::VehicleLight_parent, {0x18, 0x18}},
+    {&off::VehicleLight_meshLight, {0x1C, 0x1C}},
+    {&off::VehicleLight_type, {0x20, 0x20}},
+    {&off::VehicleLight_flags, {0x34, 0x34}},
+    {&off::VehicleLightFlags_isBroken, {0x1, 0x1}},
+    {&off::VehicleLightFlags_broken, {0x2, 0x2}},
+    {&off::MeshLight_onTags, {0x60, 0x60}},
+    {&off::MeshTags_num, {0x0, 0x0}},
+    {&off::Particles_flags, {0x8, 0x8}},
+    {&off::Particles_colorCorrection, {0x1C, 0x1C}},
+    {&off::Particles_tintShare, {0x28, 0x28}},
+    {&off::ParticlesInstance_tint, {0x20, 0x20}},
+    {&off::ParticlesInstance_constants, {0x30, 0x30}},
+    {&off::ParticlesInstance_iterative, {0x34, 0x34}},
+    {&off::ParticlesInstance_parametric, {0x4C, 0x4C}},
+    {&off::ParticlesInstance_emissionPosition, {0x68, 0x68}},
+    {&off::ParticlesInstance_emissionRotation, {0x74, 0x74}},
+    {&off::ParticlesInstance_opacity, {0xD0, 0xD0}},
+    {&off::ParticleList_data, {0x4, 0x4}},
+    {&off::ParticleList_count, {0xC, 0xC}},
+    {&off::ParticleIterative_size, {0x80, 0x80}},
+    {&off::ParticleParametric_size, {0x40, 0x40}},
+    {&off::Particle_position, {0x0, 0x0}},
+    {&off::ParticleIterative_color, {0x40, 0x40}},
+    {&off::ParticleIterative_currentSize, {0x58, 0x58}},
+    {&off::ParticleIterative_additiveKey, {0x60, 0x60}},
+    {&off::ParticleConstants_colorMid, {0x10, 0x10}},
+    {&off::ParticleConstants_sizeMid, {0x98, 0x98}},
+    {&off::ParticleConstants_additiveKeyMid, {0x9C, 0x9C}},
+    {&off::ParticleConstants_localSpace, {0xD4, 0xD4}},
+    {&off::Corona_position, {0x14, 0x14}},
+    {&off::Corona_colorStart, {0x44, 0x44}},
+    {&off::Corona_radiusStart, {0x6C, 0x6C}},
+    {&off::Corona_intensityScale, {0x8C, 0x8C}},
+    {&off::Corona_infiniteDepth, {0xB4, 0xB4}},
+    {&off::Corona_texture, {0xBC, 0xBC}},
+    {&off::Corona_opacity, {0x114, 0x114}},
+    {&off::VfxEffect_template, {0x50, 0x50}},
+    {&off::VfxEffect_lights, {0xB8, 0xB8}},
+    {&off::LightLinks_head, {0x0, 0x0}},
+    {&off::Light_next, {0xC4, 0xC4}},
+    {&off::VfxData_numLights, {0x60, 0x60}},
+    {&off::VfxData_numCoronas, {0x80, 0x80}},
+    {&off::VfxEmitter_isIterative, {0x40, 0x40}},
+    {&off::VfxEmitter_alwaysOnTop, {0x44, 0x44}},
+    {&off::VfxEmitter_useAdditiveKey, {0x13C, 0x13C}},
+    {&off::VfxEmitter_additiveKeyStart, {0x140, 0x140}},
+    {&off::VfxEmitter_additiveKeyMidA, {0x150, 0x150}},
+    {&off::VfxEmitter_additiveKeyMidB, {0x158, 0x158}},
+    {&off::VfxEmitter_additiveKeyEnd, {0x148, 0x148}},
+    {&off::Particle_rotation, {0xC, 0xC}},
+    {&off::Particle_timeCreated, {0x1C, 0x1C}},
+    {&off::Particle_random, {0x20, 0x20}},
+    {&off::Particle_lifetime, {0x30, 0x30}},
+    {&off::ParticleIterative_currentLength, {0x5C, 0x5C}},
+    {&off::Particles_type, {0xC, 0xC}},
+    {&off::Particles_animRandomFrames, {0x19, 0x19}},
+    {&off::ParticlesInstance_alternateView, {0x98, 0x98}},
+    {&off::ParticlesInstance_hasAlternateView, {0x1D, 0x1D}},
+    {&off::ParticlesInstance_elapsed, {0x14, 0x14}},
+    {&off::ParticlesInstance_animRate, {0x18, 0x18}},
+    {&off::ParticleMaterial_numTextures, {0x6, 0x6}},
+    {&off::ParticleMaterial_textures, {0x8, 0x8}},
+    {&off::ShaderTextureRef_handle, {0x4, 0x4}},
+    {&off::ShaderTextureRef_stage, {0x8, 0x8}},
+    {&off::PegEntry_tilesWide, {0xC, 0xC}},
+    {&off::PegEntry_tilesHigh, {0xE, 0xE}},
+    {&off::PegEntry_flags, {0x12, 0x12}},
 };
 
 // Code size of each function above (call-site range checks: return address - rva < size).
@@ -566,6 +776,9 @@ inline uint32_t wrecking_crew_match_begin = 461;
 inline uint32_t wrecking_crew_get_map_file_name = 29;
 inline uint32_t controls_poll = 439;
 inline uint32_t input_poll = 1349;
+inline uint32_t game_render_setup_frame = 3771;
+inline uint32_t hud_hide = 34;
+inline uint32_t hud_render = 479;
 inline uint32_t os_foreground = 12;
 inline uint32_t keen__graphics__endFrame = 165;
 inline uint32_t keen__graphics__endCommandBuffer = 45;
@@ -595,7 +808,7 @@ inline uint32_t rl_scene__remove_renderable_instance = 97;
 inline uint32_t matrix__set_angles = 479;
 inline uint32_t resolve_material_handle = 70;
 inline uint32_t Material_getTextureDataByName = 65;
-inline uint32_t bm_get_entry = 0;
+inline uint32_t bm_get_entry = 134;
 inline uint32_t get_dev_texture = 115;
 inline uint32_t Material_getConstantDataByName = 91;
 inline uint32_t Material_getConstantLocByName = 49;
@@ -604,6 +817,11 @@ inline uint32_t ShaderLibrary_lookup = 88;
 inline uint32_t game_render_get_TOD_light = 33;
 inline uint32_t rl_renderer__set_light = 330;
 inline uint32_t rl_scene_renderer__render_lighting_passes = 1121;
+inline uint32_t vehicle_effects_process_lights = 1692;
+inline uint32_t vehicle__get_tag_world_coords = 223;
+inline uint32_t rl_particle_renderer__render_corona_internal = 2187;
+inline uint32_t vfx_effect__update_dynamic_lights = 1589;
+inline uint32_t rl_light__set_is_visible = 30;
 inline uint32_t set_detail_page = 1245;
 inline uint32_t display_menu_enter = 500;
 inline uint32_t display_hint_callback = 389;

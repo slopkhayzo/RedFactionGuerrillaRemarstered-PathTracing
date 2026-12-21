@@ -20,7 +20,10 @@
 // OpenRFG64: and, in fog_vis's second grid (slice + n: fog_common.hlsli vis_depth_tc), the share of the sky rays that
 // met something within kRoof (x), averaged as the rest: a ceiling near the air, indoors (the indoor dust's gate,
 // fog_integrate.hlsl); a rock arch or an overhang high above is not one. The sky ray is traced in two pieces for it (up
-// to kRoof, then on only if that missed): the sky's visibility as before.
+// to kRoof, then on only if that missed): the sky's visibility as before. OpenRFG (VOM): yzw the light of the surfaces
+// around (Fog.Bounce), averaged as the rest; the third grid (rgb) the emitters' and the traced lights' light, averaged
+// over fewer frames when emitter_fog.w says so (Fog.LightsHistory: a muzzle flash lit the fog a twentieth of its light,
+// a car's beams dragged a trail of lit fog behind them).
 #include "fog_common.hlsli"
 #include "emitters.hlsli"  // OpenRFG (VOM): the emitters' light in the fog (b2, as the GI's)
 Texture3D<float4> fog_prev : register(t3);
@@ -134,8 +137,9 @@ void main(uint3 id : SV_DispatchThreadID) {
     const uint3 n = froxel_count();
     if (any(id >= n)) return;
     float4 hist = 0.0;
-    float histRoof = 0.0;  // OpenRFG64: its near-roof share (fog_vis's second grid)
-    float3 histLocal = 0.0;  // OpenRFG (VOM): the emitters' light it scatters (the third grid)
+    float histRoof = 0.0;  // OpenRFG64: its near-roof share (fog_vis's second grid, x)
+    float3 histBounce = 0.0;  // OpenRFG (VOM): the surfaces' light it scatters (the second grid, yzw: Fog.Bounce)
+    float3 histLocal = 0.0;  // OpenRFG (VOM): the emitters' and the lights' light it scatters (the third grid)
     if (fog3.z != 0.0) {  // the froxel's centre in the previous frame's grid
         const float3 pc = cam_origin.xyz + view_ray_uv((float2(id.xy) + 0.5) / float2(n.xy)) * slice_depth(float(id.z) + 0.5);
         const float4 c = pc.x * reproject[0] + pc.y * reproject[1] + pc.z * reproject[2] + reproject[3];
@@ -145,7 +149,9 @@ void main(uint3 id : SV_DispatchThreadID) {
             if (all(tc >= 0.0) && all(tc <= 1.0)) {
                 const float s = tc.z * float(n.z);
                 hist = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 0)), 0);
-                histRoof = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 1)), 0).x;
+                const float4 g1 = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 1)), 0);
+                histRoof = g1.x;
+                histBounce = g1.yzw;
                 histLocal = fog_prev.SampleLevel(linear_clamp, float3(tc.xy, vis_depth_tc(s, n.z, 2)), 0).rgb;
             }
         }
@@ -172,7 +178,8 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float behind = walls ? saturate(1.0 - hist.w / kSeen) : 1.0;
     float2 all = 0.0, front = 0.0;  // the sun's and the sky's visibility summed: over all the points, over those in front
     float roofAll = 0.0, roofFront = 0.0;  // OpenRFG64: the sky rays that met something within kRoof, the same way
-    float3 localAll = 0.0, localFront = 0.0;  // OpenRFG (VOM): the emitters' light scattered toward the camera
+    float3 localAll = 0.0, localFront = 0.0;  // OpenRFG (VOM): the emitters' and the lights' light scattered toward the camera
+    float3 bounceAll = 0.0, bounceFront = 0.0;  // and the surfaces' (Fog.Bounce)
     uint nfront = 0;
     for (uint r = 0; r < k; ++r) {
         const uint i = shadow.w * kRaysAtMost + r;
@@ -194,16 +201,18 @@ void main(uint3 id : SV_DispatchThreadID) {
         // the surfaces around it (Fog.Bounce: one ray, its direction from the R2 sequence too)
         const float3 toCam = normalize(cam_origin.xyz - p);
         const uint ib = (shadow.w * kRaysAtMost + r) * 4u + place;  // (the tile's 4 a ray, frame after frame)
-        const float3 local = emitter_light_air(p, toCam, fog2.x, hash(h0 ^ (i * 0x27D4EB2Fu) ^ 0x165667B1u)) +
-                             bounce_air(p, toCam, fog2.x, float2(fixed_unit(h7 + ib * kR2.x), fixed_unit(h8 + ib * kR2.y)),
-                                        dot(histLocal, kLum));
+        const float3 local = emitter_light_air(p, toCam, fog2.x, hash(h0 ^ (i * 0x27D4EB2Fu) ^ 0x165667B1u));
+        const float3 bounce = bounce_air(p, toCam, fog2.x, float2(fixed_unit(h7 + ib * kR2.x), fixed_unit(h8 + ib * kR2.y)),
+                                         dot(histLocal + histBounce, kLum));
         all += v;
         roofAll += roof;
         localAll += local;
+        bounceAll += bounce;
         if (seen) {
             front += v;
             roofFront += roof;
             localFront += local;
+            bounceFront += bounce;
             ++nfront;
         }
     }
@@ -214,9 +223,14 @@ void main(uint3 id : SV_DispatchThreadID) {
     const float2 v = nfront ? front / float(nfront) : all / float(k);
     const float b = nfront ? a : a * behind;
     fog_out[id] = float4(lerp(hist.xy, v, b), samples, walls ? lerp(hist.w, float(nfront) / float(k), a) : 1.0);
-    fog_out[uint3(id.xy, id.z + n.z)] = float4(lerp(histRoof, nfront ? roofFront / float(nfront) : roofAll / float(k), b), 0.0, 0.0, 0.0);
-    // OpenRFG (VOM): the emitters' light, averaged over the frames as the rest (it follows a moving flame as the sun's
-    // shadows do: Fog.History)
+    // OpenRFG (VOM): with the surfaces' light (Fog.Bounce), averaged as the rest
+    const float3 bv = nfront ? bounceFront / float(nfront) : bounceAll / float(k);
+    fog_out[uint3(id.xy, id.z + n.z)] = float4(lerp(histRoof, nfront ? roofFront / float(nfront) : roofAll / float(k), b),
+                                               max(lerp(histBounce, bv, b), 0.0));
+    // OpenRFG (VOM): the emitters' and the lights' light, averaged as the rest (Fog.History) or over fewer frames
+    // (emitter_fog.w: a frame's share at least, Fog.LightsHistory), so that a flash lights the fog while it lasts and the
+    // light follows a moving lamp
     const float3 lv = nfront ? localFront / float(nfront) : localAll / float(k);
-    fog_out[uint3(id.xy, id.z + 2u * n.z)] = float4(max(lerp(histLocal, lv, b), 0.0), 0.0);
+    const float bl = nfront ? max(a, emitter_fog.w) : max(a, emitter_fog.w) * behind;
+    fog_out[uint3(id.xy, id.z + 2u * n.z)] = float4(max(lerp(histLocal, lv, bl), 0.0), 0.0);
 }

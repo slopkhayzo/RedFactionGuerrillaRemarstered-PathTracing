@@ -1174,12 +1174,17 @@ int run(const RunParams& p) {
         if (snapshots) {
             const int64_t pub = rfgrt_ipc::load64(&b->frame_published);
             if (pub > n) next = pub;
+        } else if (b->frame_generation != 0) {
+            next = n + 1;
         }
+        // OpenRFG (VOM): the timing's check below once stood between the two branches above, and the queued-ahead one became
+        // its else: with snapshots, whenever no new scene was published (the core ahead of the game), the core read the next
+        // number's slot before the plugin had written it, found it torn and read it again at once, a spin until the scene
+        // came (tens to hundreds of torn reads a frame); the skinning took the characters as posed in that frame already,
+        // and they were left out of its TLAS (no shadows, missing from the GI and the reflections)
         if (next && next != seenFrame) {  // OpenRFG64 timing: first seen
             seenFrame = next;
             seenAt = qpcNow();
-        } else if (b->frame_generation != 0) {
-            next = n + 1;
         }
         // A new set of frame textures: every frame queued with the current one finishes first.
         const int32_t gen = b->frame_generation;
@@ -2317,14 +2322,11 @@ int run(const RunParams& p) {
                             const uint32_t count = h && h->emitter_count <= rfgrt_frame::kMaxEmitters ? h->emitter_count : 0u;
                             uint32_t grey = 0u;  // OpenRFG64: GI.EmitterSaturation (gi_trace.hlsl emitter_head.y)
                             if (h) memcpy(&grey, &h->emitter_grey, sizeof(grey));
-                            // OpenRFG (VOM): z, how much the emitters light the fog (emitters.hlsli emitter_light_air;
-                            // RFGRT_FOG_LOCALLIGHT, 1 as traced, 0 none)
-                            static const float fogLocal = [] {
-                                char v[32] = {};
-                                const DWORD n = GetEnvironmentVariableA("RFGRT_FOG_LOCALLIGHT", v, sizeof(v));
-                                const float f = n > 0 && n < sizeof(v) ? float(atof(v)) : 1.0f;
-                                return std::isfinite(f) && f > 0.0f ? (f < 100.0f ? f : 100.0f) : 0.0f;
-                            }();
+                            // OpenRFG (VOM): z, how much the emitters and the lights light the fog (emitters.hlsli
+                            // emitter_light_air; Fog.Lights, 1 as traced, 0 none)
+                            const float fogLocal = std::isfinite(b->fog_lights) && b->fog_lights > 0.0f
+                                                       ? (b->fog_lights < 100.0f ? b->fog_lights : 100.0f)
+                                                       : 0.0f;
                             uint32_t fogLocalBits = 0u;
                             memcpy(&fogLocalBits, &fogLocal, sizeof(fogLocalBits));
                             // OpenRFG (VOM) w: the game's lights path traced (Lights.PathTraced), after the sky dome
@@ -2363,9 +2365,12 @@ int run(const RunParams& p) {
                             // OpenRFG (VOM): then the fog's row (emitters.hlsli emitter_fog): x Fog.Bounce
                             constexpr size_t kFogRowAt = kLightsAt + sizeof(rfgrt_frame::TracedLight) * rfgrt_frame::kMaxTracedLights;
                             static_assert(kFogRowAt % 16 == 0 && kFogRowAt + 16 <= kEmitterCbBytes, "emitter cb: the fog's row");
-                            // (y Fog.LightsSurfaces, z the grid the GI's rays read: gi_trace.hlsl fog_along)
+                            // (y Fog.LightsSurfaces, z the grid the GI's rays read: gi_trace.hlsl fog_along; w the least
+                            // share of a frame in the fog's light from the emitters and the lights, 1 / Fog.LightsHistory,
+                            // 0 as the rest: fog_inject.hlsl)
                             const float fogRow[4] = {std::isfinite(b->fog_bounce) && b->fog_bounce > 0.0f ? b->fog_bounce : 0.0f,
-                                                     fogToGi ? b->fog_lights_surfaces : 0.0f, fogToGi ? float(1 - fogOut) : -1.0f, 0.0f};
+                                                     fogToGi ? b->fog_lights_surfaces : 0.0f, fogToGi ? float(1 - fogOut) : -1.0f,
+                                                     b->fog_lights_history > 0 ? 1.0f / float(b->fog_lights_history) : 0.0f};
                             memcpy(ec + kFogRowAt, fogRow, sizeof(fogRow));
                             cl->SetComputeRootConstantBufferView(15, emitterCb->GetGPUVirtualAddress() + uint64_t(k) * kEmitterCbBytes);
                         }

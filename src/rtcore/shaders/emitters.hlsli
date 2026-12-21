@@ -6,7 +6,7 @@
 // meshes. x: how many; then two float4 each: position and radius, light colour and range.
 cbuffer Emitters : register(b2) {
     uint4 emitter_head;     // x: the count; y: asfloat, how far their light goes to grey (GI.EmitterSaturation); OpenRFG
-                            // (VOM) z: asfloat, how much they light the fog (emitter_light_air: RFGRT_FOG_LOCALLIGHT); w: the
+                            // (VOM) z: asfloat, how much they light the fog (emitter_light_air: Fog.Lights); w: the
                             // traced lights' count
     float4 emitter_data[128];
     uint4 emitter_tex[16];  // each emitter's texture id + 1 (0: none), four to a row; bit 31: its hue only
@@ -17,7 +17,8 @@ cbuffer Emitters : register(b2) {
     float4 traced_light[128];
     // OpenRFG (VOM): x Fog.Bounce, the light of the surfaces around in the fog (fog_inject.hlsl bounce_air); y
     // Fog.LightsSurfaces, the fog's light on the surfaces around (gi_trace.hlsl fog_along), z the fog grid it reads (0, 1;
-    // below 0 none)
+    // below 0 none); w the least share of a frame's samples in the fog's light from the emitters and the lights
+    // (1 / Fog.LightsHistory; 0: as the rest, Fog.History)
     float4 emitter_fog;
 };
 
@@ -230,5 +231,5 @@ float3 emitter_light_air(float3 p, float3 to_cam, float g, uint seed) {
     // the forward peak: the light goes on from its source through p, toward the camera when they line up
     const float c = dot(-ray.Direction, to_cam);
     const float ph = (1.0 - g * g) / pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5);
-    return all(isfinite(e)) ? e * (ph * asfloat(emitter_head.z)) : 0.0;  // (z: how much, RFGRT_FOG_LOCALLIGHT)
+    return all(isfinite(e)) ? e * (ph * asfloat(emitter_head.z)) : 0.0;  // (z: how much, Fog.Lights)
 }

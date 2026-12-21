@@ -528,6 +528,29 @@ uint32_t id_of_data(const void* data) {
     return id;
 }
 
+bool strip_tiles(int handle, uint32_t* columns, uint32_t* rows) {
+    *columns = *rows = 1;
+    if (handle == -1 || (handle & 0x1000000) || !rfg::rva::bm_get_entry || !rfg::off::PegEntry_flags ||
+        !rfg::off::PegEntry_tilesWide || !rfg::off::PegEntry_tilesHigh)
+        return false;
+    __try {
+        using Get = uint8_t*(__cdecl*)(int, bool);
+        const uint8_t* e = rfg::fn<Get>(rfg::rva::bm_get_entry)(handle, false);
+        const uint8_t* p = e ? *reinterpret_cast<const uint8_t* const*>(e + rfg::off::BitmapEntry_peg) : nullptr;
+        if (!p) return false;
+        if (*reinterpret_cast<const uint16_t*>(p + rfg::off::PegEntry_flags) & 0x100) {  // the peg flag of animation strips
+            const uint16_t w = *reinterpret_cast<const uint16_t*>(p + rfg::off::PegEntry_tilesWide);
+            const uint16_t h = *reinterpret_cast<const uint16_t*>(p + rfg::off::PegEntry_tilesHigh);
+            *columns = w ? w : 1u;
+            *rows = h ? h : 1u;
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        *columns = *rows = 1;
+        return false;
+    }
+}
+
 bool data_size(const void* data, uint32_t* width, uint32_t* height) {
     ID3D11ShaderResourceView* view = nullptr;
     if (!data || !data_view(data, &view)) return false;

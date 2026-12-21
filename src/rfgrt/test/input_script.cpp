@@ -9,8 +9,8 @@
 
 #include "core/log.h"
 #include "core/session.h"
+#include "game/input_poll.h"
 #include "game/rfg.h"
-#include "hooks/hooks.h"
 
 namespace input_script {
 namespace {
@@ -35,20 +35,10 @@ uint8_t g_buttons[5] = {};
 float g_carry_x = 0, g_carry_y = 0;  // the fraction of a count not sent yet
 int64_t g_last_poll = 0;
 uint64_t g_frames = 0;
-thread_local bool t_in_controls = false;
 
-using VoidFn = void(__cdecl*)();
-VoidFn o_controls_poll = nullptr, o_input_poll = nullptr;
-
-// controls_poll: the gameplay frame's input; its input_poll is the one that takes the frame's state.
-void __cdecl d_controls_poll() {
-    t_in_controls = true;
-    o_controls_poll();
-    t_in_controls = false;
-}
-
-// input_poll makes the "next" cached input state current, and the frame reads that: the script writes it first.
-void inject() {
+// input_poll makes the "next" cached input state current, and the frame reads that: the script writes it first
+// (game/input_poll.h; before the fly camera, which takes what the script gives).
+void inject(uint8_t* state) {
     const double t = session::gameplay_seconds();
     const int64_t now = session::qpc();
     const double dt = g_last_poll ? session::ticks_to_ms(now - g_last_poll) / 1000.0 : 0.0;
@@ -81,8 +71,6 @@ void inject() {
     const float sx = std::trunc(x), sy = std::trunc(y);
     g_carry_x = x - sx;
     g_carry_y = y - sy;
-    uint8_t* state = static_cast<uint8_t*>(rfg::addr(rfg::rva::Cached_input_states)) +
-                     size_t(rfg::global<uint8_t>(rfg::rva::Next_cached_input_state)) * rfg::off::CachedInput_size;
     uint8_t* mouse = state + rfg::off::CachedInput_mouse;
     rfg::field<float>(mouse, rfg::off::MouseState_moveX) = sx;
     rfg::field<float>(mouse, rfg::off::MouseState_moveY) = sy;
@@ -92,11 +80,6 @@ void inject() {
     for (int i = 0; i < 256; ++i)
         if (g_keys[i]) keys[i] = g_keys[i] == 2 ? 1 : 0;
     ++g_frames;
-}
-
-void __cdecl d_input_poll() {
-    if (t_in_controls) inject();
-    o_input_poll();
 }
 
 bool load(const std::wstring& path) {
@@ -144,9 +127,7 @@ bool install(const std::wstring& path) {
         return false;
     }
     if (!load(path)) return false;
-    bool ok = hooks::create(rfg::rva::controls_poll, &d_controls_poll, &o_controls_poll, "controls_poll");
-    ok &= hooks::create(rfg::rva::input_poll, &d_input_poll, &o_input_poll, "input_poll");
-    return ok;
+    return input_poll::add(&inject, "input script");
 }
 
 }  // namespace input_script

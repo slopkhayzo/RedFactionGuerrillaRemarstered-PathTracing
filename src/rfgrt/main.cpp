@@ -14,6 +14,8 @@
 #include "core/gameloop.h"
 #include "core/log.h"
 #include "core/session.h"
+#include "dev/fly_camera.h"
+#include "dev/screenshot_key.h"
 #include "game/openrfg64.h"
 #include "game/rfg.h"
 #include "harness/shader_dump.h"
@@ -30,6 +32,7 @@
 #include "render/lights.h"
 #include "render/seam.h"
 #include "render/emitters.h"
+#include "render/particle_lights.h"
 #include "render/sky_particles.h"
 #include "rt/link.h"
 #include "test/automation.h"
@@ -164,6 +167,8 @@ void init() {
     link.fog_sky_haze = cfg.fog_sky_haze;
     link.fog_bounce = float(cfg.fog_bounce > 0.0 ? (cfg.fog_bounce < 10.0 ? cfg.fog_bounce : 10.0) : 0.0);  // OpenRFG (VOM)
     link.fog_lights_surfaces = float(cfg.fog_lights_surfaces > 0.0 ? (cfg.fog_lights_surfaces < 10.0 ? cfg.fog_lights_surfaces : 10.0) : 0.0);
+    link.fog_lights_history = cfg.fog_lights_history < 0 ? 0 : cfg.fog_lights_history > 200 ? 200 : cfg.fog_lights_history;  // OpenRFG (VOM)
+    link.fog_lights = float(cfg.fog_lights > 0.0 ? (cfg.fog_lights < 10.0 ? cfg.fog_lights : 10.0) : 0.0);  // OpenRFG (VOM)
     {  // OpenRFG64 Fog.IndoorDust: the share of the light taken over 10 m, as an extinction per metre
         const double share = cfg.fog_indoor_dust < 0.0 ? 0.0 : cfg.fog_indoor_dust > 0.9 ? 0.9 : cfg.fog_indoor_dust;
         link.fog_dust = float(-std::log(1.0 - share) / 10.0);
@@ -207,8 +212,9 @@ void init() {
                                                                         : "stay the game's (every hit a plain grey)");
     if (!lights::install(cfg)) LOG("lights hooks failed: no shadows for the dynamic lights");
     if (!gi::install(cfg)) LOG("gi hooks failed: no global illumination");
-    sky_particles::install(cfg);  // logs its own outcome
-    emitters::install(cfg);       // OpenRFG64: glowing particles, coronas and meshes light the rays (logs its own)
+    emitters::install(cfg);         // OpenRFG64: glowing particles, coronas and meshes light the rays (logs its own)
+    particle_lights::install(cfg);  // the plugins: their particles' and coronas' light (Particles.Lights; logs its own)
+    sky_particles::install(cfg);    // logs its own outcome (its particle renderer's hook gives the particles' light too)
     if (!seam::install(cfg)) {
         LOG("frame seam hooks failed: plugin stays inactive");
         return;
@@ -237,6 +243,9 @@ void init() {
         const display_rows::Actions actions{&rfgrt_set_dlss_mode, &rfgrt_set_frame_generation};
         display_rows::install(cfg, dir + L"\\rfgrt.ini", kFrameGeneration, actions);
     }
+    // (once the plugin is sure to run, and after the automation's input script: its input reaches the fly camera)
+    if (!fly_camera::install(cfg)) LOG("fly camera hooks failed: no fly camera");
+    if (!screenshot_key::install(cfg)) LOG("screenshot hook failed: no screenshot key");
     if (!hooks::enable_all()) return;
     if (hooks::seamed() > 0) LOG("hooks: %d on the game's seams", hooks::seamed());
     if (active::switchable())
@@ -361,6 +370,16 @@ extern "C" __declspec(dllexport) int rfgrt_scene_lights_on() { return traced_lig
 // For a game that hazes its sky and landmarks itself (OpenRFG64's rl_scene_renderer.cpp, [graphics] sky_haze): nonzero
 // when the core's fog (Fog.SkyHaze) did that over about the last frame. Call once a frame.
 extern "C" __declspec(dllexport) int rfgrt_sky_hazed() { return gi::sky_hazed() ? 1 : 0; }
+
+// For a game with a free camera of its own to offer (OpenRFG64 VOM's debug menu: its FREE CAMERA row flies this one when
+// it is available): the fly camera (dev/fly_camera.h; FlyCamera.Enabled), from InitializeASI on. available: 1 when it is
+// on (not the scripted test); flying: 1 now; request: starts it (1; in single-player gameplay) or ends it (0) at the end
+// of the next frame, as its key does; set_hold, any time: while `menu_has_input` answers true (the game's own menu has
+// the keyboard and the mouse), the view stays where it is, the game gets its input and the key does nothing.
+extern "C" __declspec(dllexport) int rfgrt_fly_camera_available() { return fly_camera::available() ? 1 : 0; }
+extern "C" __declspec(dllexport) int rfgrt_fly_camera_flying() { return fly_camera::flying() ? 1 : 0; }
+extern "C" __declspec(dllexport) void rfgrt_fly_camera_request(int on) { fly_camera::request(on != 0); }
+extern "C" __declspec(dllexport) void rfgrt_fly_camera_set_hold(bool (*menu_has_input)()) { fly_camera::set_hold(menu_has_input); }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {

@@ -74,6 +74,8 @@ struct Options {
     bool fog_sky_haze = true;     // OpenRFG64 Fog.SkyHaze
     float fog_bounce = 0.0f;      // OpenRFG (VOM) Fog.Bounce
     float fog_lights_surfaces = 0.0f;  // OpenRFG (VOM) Fog.LightsSurfaces
+    int fog_lights_history = 0;        // OpenRFG (VOM) Fog.LightsHistory (0: as Fog.History)
+    float fog_lights = 1.0f;           // OpenRFG (VOM) Fog.Lights
     bool fog_glass = true;     // Fog.Glass: the fog in front of the glass, a texture the core writes, the glass shader reads at t21
     float gi_sky_drawn = 1.0f;  // the drawn sky for rays that get out (GI.SkyDrawn)
     int light_masks = 0;      // shadow masks of dynamic lights (0: none)

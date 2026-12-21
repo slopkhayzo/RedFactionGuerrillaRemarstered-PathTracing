@@ -232,20 +232,21 @@ size_t arg_count(const std::string& normalized) {
     return normalized == "()" ? 0 : static_cast<size_t>(std::count(normalized.begin(), normalized.end(), ',')) + 1;
 }
 
-// A direct or inherited data member: its offset and type.
-bool find_member(ULONG type, const std::string& member, uint32_t& offset, ULONG& member_type, int depth = 0) {
+// A direct or inherited data member: its offset and type (and its own symbol, for a bit field's bit).
+bool find_member(ULONG type, const std::string& member, uint32_t& offset, ULONG& member_type, int depth = 0, ULONG* member_id = nullptr) {
     if (depth > 8) return false;
     const std::vector<ULONG>& kids = children(type);
     for (ULONG c : kids)
         if (info32(c, TI_GET_SYMTAG) == kTagData && name_of(c) == member) {
             offset = info32(c, TI_GET_OFFSET);
             member_type = info32(c, TI_GET_TYPEID);
+            if (member_id) *member_id = c;
             return true;
         }
     for (ULONG c : kids)
         if (info32(c, TI_GET_SYMTAG) == kTagBaseClass) {
             uint32_t inner = 0;
-            if (find_member(info32(c, TI_GET_TYPEID), member, inner, member_type, depth + 1)) {
+            if (find_member(info32(c, TI_GET_TYPEID), member, inner, member_type, depth + 1, member_id)) {
                 offset = info32(c, TI_GET_OFFSET) + inner;
                 return true;
             }
@@ -253,9 +254,11 @@ bool find_member(ULONG type, const std::string& member, uint32_t& offset, ULONG&
     return false;
 }
 
-// A member path from a type: a.b.c, x[2], (Base). Fills the offset.
-bool path_offset(ULONG type, const char* path, uint32_t& offset, std::string& why) {
+// A member path from a type: a.b.c, x[2], (Base). Fills the offset, and `last` (may be null) with the last step's
+// member symbol (0 when the path ends in a base class).
+bool path_offset(ULONG type, const char* path, uint32_t& offset, std::string& why, ULONG* last = nullptr) {
     offset = 0;
+    if (last) *last = 0;
     std::string p(path);
     size_t i = 0;
     while (i < p.size()) {
@@ -278,6 +281,7 @@ bool path_offset(ULONG type, const char* path, uint32_t& offset, std::string& wh
                 why = "no base class " + base;
                 return false;
             }
+            if (last) *last = 0;
             continue;
         }
         long index = -1;
@@ -288,7 +292,7 @@ bool path_offset(ULONG type, const char* path, uint32_t& offset, std::string& wh
         }
         uint32_t off = 0;
         ULONG member_type = 0;
-        if (!find_member(type, step, off, member_type)) {
+        if (!find_member(type, step, off, member_type, 0, last)) {
             why = "no member " + step;
             return false;
         }
@@ -426,7 +430,8 @@ int resolve(Name* names, size_t count, std::vector<uint8_t>* found_out, std::str
         if (!type_index(s.name, type)) {
             ++missing;
             not_found(k);
-            add(report, "  %s %s%s%s: no such type", s.kind == 'm' ? "field" : "size", s.name, s.member ? "::" : "", s.member ? s.member : "");
+            add(report, "  %s %s%s%s: no such type", s.kind == 'm' ? "field" : s.kind == 'b' ? "bit" : "size", s.name,
+                s.member ? "::" : "", s.member ? s.member : "");
             continue;
         }
         if (s.kind == 's') {
@@ -434,11 +439,27 @@ int resolve(Name* names, size_t count, std::vector<uint8_t>* found_out, std::str
             continue;
         }
         uint32_t offset = 0;
+        ULONG last = 0;
         std::string why;
-        if (!path_offset(type, s.member, offset, why)) {
+        if (!path_offset(type, s.member, offset, why, &last)) {
             ++missing;
             not_found(k);
-            add(report, "  field %s::%s: %s", s.name, s.member, why.c_str());
+            add(report, "  %s %s::%s: %s", s.kind == 'b' ? "bit" : "field", s.name, s.member, why.c_str());
+            continue;
+        }
+        if (s.kind == 'b') {
+            // A one-bit field: its byte offset x 8 + its bit, as tools/gen_symbols.py gives the retail builds'. DbgHelp
+            // gives a bit field's offset as its storage unit's, its bit as TI_GET_BITPOSITION and its length in bits.
+            DWORD bit = 0;
+            ULONG64 bits = 0;
+            if (!last || !SymGetTypeInfo(session(), g_base, last, TI_GET_BITPOSITION, &bit) ||
+                !SymGetTypeInfo(session(), g_base, last, TI_GET_LENGTH, &bits) || bits != 1) {
+                ++missing;
+                not_found(k);
+                add(report, "  bit %s::%s: not a one-bit field", s.name, s.member);
+                continue;
+            }
+            *s.value = offset * 8 + bit + static_cast<uint32_t>(s.addend);
             continue;
         }
         *s.value = offset + static_cast<uint32_t>(s.addend);
@@ -560,6 +581,7 @@ const char* kind_word(char kind) {
         case 'v': return "var";
         case 'p': return "pub";
         case 'm': return "field";
+        case 'b': return "bit";
         default: return "size";
     }
 }
