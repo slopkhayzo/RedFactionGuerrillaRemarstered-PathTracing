@@ -38,6 +38,7 @@ inline uint32_t controls_poll = 0x00302170;  // Steam 0x00302230; controls_poll,
 inline uint32_t input_poll = 0x00199A20;  // Steam 0x00199B30; input_poll, 1349 bytes: void __cdecl()
 inline uint32_t game_render_setup_frame = 0x003CFBF0;  // Steam 0x003CFBD0; game_render_setup_frame, 3771 bytes: void __cdecl(rl_renderer*)
 inline uint32_t hud_hide = 0x00441AE0;  // Steam 0x00441A90; hud_hide, 34 bytes: void __cdecl(bool)
+inline uint32_t hud_render = 0x0047F410;  // Steam 0x0047F400; hud_render, 479 bytes: void __cdecl()
 inline uint32_t os_foreground = 0x001AD960;  // Steam 0x001ADA70; os_foreground, 12 bytes: bool __cdecl()
 inline uint32_t keen__graphics__endFrame = 0x0086FFF0;  // Steam 0x00870320; keen::graphics::endFrame, 165 bytes: bool __cdecl(keen::GraphicsSystem*)
 inline uint32_t keen__graphics__endCommandBuffer = 0x0085BFC0;  // Steam 0x0085C310; keen::graphics::endCommandBuffer, 45 bytes: void __cdecl(keen::GraphicsSystem*, keen::GraphicsCommandBuffer*)
@@ -411,6 +412,7 @@ inline constexpr RvaEntry kRvaTable[] = {
     {&rva::input_poll, {0x00199A20, 0x00199B30}},
     {&rva::game_render_setup_frame, {0x003CFBF0, 0x003CFBD0}},
     {&rva::hud_hide, {0x00441AE0, 0x00441A90}},
+    {&rva::hud_render, {0x0047F410, 0x0047F400}},
     {&rva::os_foreground, {0x001AD960, 0x001ADA70}},
     {&rva::keen__graphics__endFrame, {0x0086FFF0, 0x00870320}},
     {&rva::keen__graphics__endCommandBuffer, {0x0085BFC0, 0x0085C310}},
@@ -776,6 +778,7 @@ inline uint32_t controls_poll = 439;
 inline uint32_t input_poll = 1349;
 inline uint32_t game_render_setup_frame = 3771;
 inline uint32_t hud_hide = 34;
+inline uint32_t hud_render = 479;
 inline uint32_t os_foreground = 12;
 inline uint32_t keen__graphics__endFrame = 165;
 inline uint32_t keen__graphics__endCommandBuffer = 45;

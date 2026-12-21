@@ -70,10 +70,12 @@ field keen::ControllerInfo::controllerClass as ControllerInfo_controllerClass
 field human::hflags as human_hflags
 # FlyCamera (dev/fly_camera.cpp, from the PhysX project's): the view drawn is rfg_camera's render_pos and render_orient,
 # with its real_fov, which game_render_setup_frame hands to the render camera (the game's culling frustum made anew for
-# it); the HUD hidden while flying; single player only. Meanwhile the game's input is released: the controller's buttons
+# it); the HUD hidden while flying (hud_hide), and its drawing skipped altogether (hud_render: OpenRFG64's draws an FPS
+# counter even with the HUD hidden); single player only. Meanwhile the game's input is released: the controller's buttons
 # up to its type (controllers[0] is at the state's start), the mouse's movement, wheel and buttons, the keys.
 fn game_render_setup_frame
 fn hud_hide
+fn hud_render
 var Rfg_camera
 var Multiplayer
 field rfg_camera::real_fov as Camera_realFov

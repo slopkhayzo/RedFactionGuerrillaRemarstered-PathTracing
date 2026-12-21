@@ -54,6 +54,7 @@ inline ::openrfg64::Name kOpenRFG64Names[] = {
     {&off::human_hflags, 'm', "human", "hflags", nullptr, nullptr, 0},
     {&rva::game_render_setup_frame, 'f', "game_render_setup_frame", nullptr, "(rl_renderer*)", &size::game_render_setup_frame, 0},
     {&rva::hud_hide, 'f', "hud_hide", nullptr, "(bool)", &size::hud_hide, 0},
+    {&rva::hud_render, 'f', "hud_render", nullptr, "()", &size::hud_render, 0},
     {&rva::Rfg_camera, 'v', "Rfg_camera", nullptr, nullptr, nullptr, 0},
     {&rva::Multiplayer, 'v', "Multiplayer", nullptr, nullptr, nullptr, 0},
     {&off::Camera_realFov, 'm', "rfg_camera", "real_fov", nullptr, nullptr, 0},

@@ -90,6 +90,20 @@ std::atomic<bool (*)()> g_held{nullptr};
 
 void(__cdecl* o_render_setup)(void*) = nullptr;
 
+// The game's HUD drawing, left out altogether while flying with the HUD hidden: with the HUD hidden it still draws
+// OpenRFG64's FPS counter (always in OpenRFG64 memtest; VOM's Hud_show_fps) and a cutscene's messages, which the fly
+// camera's pictures should not have.
+void(__cdecl* o_hud_render)() = nullptr;
+std::atomic<int> g_hud_skipped{0};
+
+void __cdecl d_hud_render() {
+    if (g_flying && g_hide_hud) {
+        g_hud_skipped.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    o_hud_render();
+}
+
 // OpenRFG64: gamerscruffy's debug keys (mission_system_do_frame, read with GetAsyncKeyState) give F10 to the game's own
 // free camera, the slew camera, which teleports the player's body to itself every frame, so the world streams around
 // it. Started by the same key press as this one, it carried the body along wherever the keys flew (in view, a piece
@@ -295,6 +309,8 @@ void stop(const char* why) {
         rfg::fn<void(__cdecl*)(bool)>(r::hud_hide)(false);
         g_hud_hidden = false;
     }
+    if (const int skipped = g_hud_skipped.exchange(0))
+        LOG("fly camera: the game's HUD drawing (hud_render) left out in %d frames while flying", skipped);
     const View& v = g_view;
     LOG("fly camera: off (%s) at (%.1f, %.1f, %.1f), field of view %.1f; back to the game camera", why, v.pos.x,
         v.pos.y, v.pos.z, v.fov);
@@ -498,6 +514,8 @@ bool install(const Config& cfg) {
     bool ok = hooks::create(r::game_render_setup_frame, &d_render_setup, &o_render_setup, "game_render_setup_frame");
     if (g_test) ok &= screenshot::install();
     if (!ok) return false;
+    if (g_hide_hud && (!r::hud_render || !hooks::create(r::hud_render, &d_hud_render, &o_hud_render, "hud_render")))
+        LOG("fly camera: no hook on hud_render: what the game draws with the HUD hidden (OpenRFG64's FPS counter) stays");
     session::add_frame_callback(&on_frame);
     if (rfg::build() == rfg::openrfg64::build_index()) {
         o_async_key = reinterpret_cast<AsyncKeyFn>(
